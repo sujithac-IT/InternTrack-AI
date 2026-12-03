@@ -30,7 +30,10 @@ import {
 
 // In development, Vite proxies /api to FastAPI. For a deployed frontend,
 // provide VITE_API_URL (for example https://api.example.com/api).
-const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
+const configuredApi = (import.meta.env.VITE_API_URL || '').replace(/\/$/, '');
+const API = configuredApi
+  ? (configuredApi.endsWith('/api') ? configuredApi : `${configuredApi}/api`)
+  : '/api';
 const TOKEN_KEY = 'token';
 
 type Role = 'intern' | 'tl';
