@@ -27,7 +27,9 @@ import {
   Zap,
 } from 'lucide-react';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+// In development, Vite proxies /api to FastAPI. For a deployed frontend,
+// provide VITE_API_URL (for example https://api.example.com/api).
+const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const TOKEN_KEY = 'token';
 
 type Role = 'intern' | 'tl';
@@ -79,8 +81,13 @@ type EvaluationResult = {
 };
 type ReviewRow = { task: Task; submission: EvaluationResult };
 
-const errorMessage = (error: any, fallback: string) =>
-  error?.response?.data?.detail || error?.message || fallback;
+const errorMessage = (error: any, fallback: string) => {
+  if (!error?.response && (error?.code === 'ERR_NETWORK' || error?.message === 'Network Error')) {
+    return 'Canâ€™t reach the InternTrack service. Start the backend with start-interntrack.ps1, then retry.';
+  }
+  if (error?.code === 'ECONNABORTED') return 'The service took too long to respond. Please retry.';
+  return error?.response?.data?.detail || error?.message || fallback;
+};
 
 export default function App() {
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -642,83 +649,7 @@ export default function App() {
                       <div className="range-labels"><span>STARTED</span><span>READY TO REVIEW</span></div>
                     </div>
                     <button className="primary action-button" disabled={busy}>
-                      <Upload size={16} /> {busy ? 'Submittingâ€¦' : 'Submit for evaluation'}
-                    </button>
-                  </form>
-                </div>
-                <div className="side-stack">
-                  {result ? <Evaluation result={result} /> : <EvaluationPlaceholder />}
-                  <SubmissionTimeline history={submissionHistory} />
-                </div>
-              </div>
-            )}
-            {user.role === 'tl' && (
-              <div className="workspace-two-col review-workspace">
-                <div className="side-stack">
-                  {result ? <Evaluation result={result} /> : <EmptyPanel title="No submission yet" detail="The intern has not submitted work for this task." />}
-                  <SubmissionEvidence result={result} />
-                  <SubmissionTimeline history={submissionHistory} />
-                </div>
-                <div className="surface-panel official-review">
-                  <div className="panel-kicker"><ShieldCheck size={15} /> TEAM LEAD REVIEW</div>
-                  <h2>Official assessment</h2>
-                  <p className="panel-intro">Your score and remarks are recorded independently from the AI evaluation.</p>
-                  {result ? (
-                    <form onSubmit={approve} className="stack-form">
-                      <label htmlFor="official-score">Official score <span>0â€“100</span></label>
-                      <input
-                        id="official-score"
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={review.score}
-                        onChange={(event) => setReview({ ...review, score: event.target.value })}
-                        required
-                      />
-                      <label htmlFor="official-remarks">Feedback for the intern</label>
-                      <textarea
-                        id="official-remarks"
-                        rows={8}
-                        value={review.remarks}
-                        onChange={(event) => setReview({ ...review, remarks: event.target.value })}
-                        placeholder="Share specific feedback and next stepsâ€¦"
-                        required
-                      />
-                      <button className="primary action-button" disabled={busy}>
-                        <CheckCircle2 size={16} /> {busy ? 'Saving reviewâ€¦' : 'Save official review'}
-                      </button>
-                    </form>
-                  ) : (
-                    <div className="review-wait"><Clock3 size={17} /> Review controls appear after a submission arrives.</div>
-                  )}
-                </div>
-              </div>
-            )}
-          </section>
-        )}
-
-        {page === 'My interns' && user.role === 'tl' && (
-          <section className="content-section">
-            <SectionHeading title="Your interns" detail="People assigned to your team, with current work and review status." />
-            {interns.length ? (
-              <div className="intern-grid">
-                {interns.map((intern) => {
-                  const ownTasks = tasks.filter((task) => task.intern_id === intern.id);
-                  const ownReviews = reviewRows.filter((row) => row.task.intern_id === intern.id);
-                  const done = ownTasks.filter((task) => task.status === 'Completed').length;
-                  const awaiting = ownReviews.filter((row) => row.submission.status !== 'Approved' && row.submission.status !== 'Completed').length;
-                  return (
-                    <article className="intern-card surface-panel" key={intern.id}>
-                      <div className="intern-card-top">
-                        <div className="avatar avatar-large">{initials(intern.name)}</div>
-                        <span className="role-chip"><span className="live-dot" /> INTERN</span>
-                      </div>
-                      <h2>{intern.name}</h2>
-                      <p>{intern.email}</p>
-                      <div className="intern-progress"><div><span>Task progress</span><b>{done} / {ownTasks.length}</b></div><ProgressBar value={ownTasks.length ? (done / ownTasks.length) * 100 : 0} /></div>
-                      <div className="intern-card-foot">
-                        <span><FileText size={14} /> {ownTasks.length} tasks</span>
-                        <span className={awaiting ? 'review-count attention' : 'review-count'}><MessageSquareText size={14} /> {awaiting} to review</span>
+                      <Upload size={17^=âÚ$z{-®éÜj×ing ? 'review-count attention' : 'review-count'}><MessageSquareText size={14} /> {awaiting} to review</span>
                       </div>
                       <button className="card-link" onClick={() => setPage('Tasks & reviews')}>View assigned work <ArrowUpRight size={15} /></button>
                     </article>

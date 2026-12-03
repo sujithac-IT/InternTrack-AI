@@ -23,6 +23,14 @@ npm run dev
 ```
 Open http://localhost:5173
 
+On Windows, you can start the backend and frontend together from the repository root with:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\start-interntrack.ps1
+```
+
+The launcher creates a local backend environment and development secret if needed, waits for the API health check, then starts the frontend. Keep that terminal open while using the app. The backend API log is written to `backend/logs/` if startup fails. Use `Ctrl+C` in the terminal to stop the frontend; the launcher also stops the backend process it started.
+
 ## Prototype login accounts
 All passwords: `Demo@123`
 - Intern: `intern@company.com`
