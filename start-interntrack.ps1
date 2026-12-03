@@ -6,6 +6,18 @@ $python = Join-Path $backend '.venv\Scripts\python.exe'
 $backendProcess = $null
 $ownsBackend = $false
 
+function Test-ApiContract([int]$Port) {
+    try {
+        $health = Invoke-RestMethod "http://127.0.0.1:$Port/api/health" -TimeoutSec 2
+        $openApi = Invoke-RestMethod "http://127.0.0.1:$Port/openapi.json" -TimeoutSec 2
+        $routes = $openApi.paths.PSObject.Properties.Name
+        $requiredRoutes = @('/api/users', '/api/tasks', '/api/submissions', '/api/weekly-reports', '/api/progress', '/api/interns/{intern_id}/case-sheet')
+        return $health.status -eq 'ok' -and $openApi.info.version -eq '1.1.0' -and @($requiredRoutes | Where-Object { $_ -notin $routes }).Count -eq 0
+    } catch {
+        return $false
+    }
+}
+
 try {
     if (-not (Test-Path $python)) {
         if (-not (Get-Command python -ErrorAction SilentlyContinue)) {
@@ -36,32 +48,44 @@ try {
         finally { Pop-Location }
     }
 
-    try {
-        $health = Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 2
-        if ($health.status -ne 'ok') { throw 'An unexpected service is already using port 8000.' }
-        Write-Host 'Using the backend already running on port 8000.'
+    $apiPort = 8000
+    $apiReady = Test-ApiContract $apiPort
+    if (-not $apiReady) {
+        for ($candidate = 8001; $candidate -le 8030; $candidate++) {
+            if (Test-ApiContract $candidate) {
+                $apiPort = $candidate
+                $apiReady = $true
+                break
+            }
+        }
     }
-    catch {
-        if ($_.Exception.Message -like 'An unexpected service*') { throw }
+    if ($apiReady) { Write-Host "Using the compatible backend already running on port $apiPort." }
+    else { Write-Host 'Starting this project backend because no compatible API with current progress and case-sheet routes is running.' }
+
+    if (-not $apiReady) {
+        $listeners = netstat -ano -p tcp
+        while ($listeners | Select-String -Pattern "(^|\s)(0\.0\.0\.0|127\.0\.0\.1|\[::\]):$apiPort\s+.*LISTENING") {
+            $apiPort++
+        }
         $log = Join-Path $backend 'logs'
         New-Item -ItemType Directory -Force -Path $log | Out-Null
-        $backendProcess = Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','app:app','--host','127.0.0.1','--port','8000') -WorkingDirectory $backend -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $log 'api.stdout.log') -RedirectStandardError (Join-Path $log 'api.stderr.log')
+        $stdout = Join-Path $log "api-$apiPort.stdout.log"
+        $stderr = Join-Path $log "api-$apiPort.stderr.log"
+        $backendProcess = Start-Process -FilePath $python -ArgumentList @('-m','uvicorn','app:app','--host','127.0.0.1','--port',"$apiPort") -WorkingDirectory $backend -WindowStyle Hidden -PassThru -RedirectStandardOutput $stdout -RedirectStandardError $stderr
         $ownsBackend = $true
-        $ready = $false
+        $apiReady = $false
         for ($attempt = 0; $attempt -lt 40; $attempt++) {
             Start-Sleep -Milliseconds 500
             if ($backendProcess.HasExited) { break }
-            try {
-                $health = Invoke-RestMethod 'http://127.0.0.1:8000/api/health' -TimeoutSec 2
-                if ($health.status -eq 'ok') { $ready = $true; break }
-            } catch { }
+            if (Test-ApiContract $apiPort) { $apiReady = $true; break }
         }
-        if (-not $ready) {
-            $detail = Get-Content (Join-Path $log 'api.stderr.log') -Tail 30 -ErrorAction SilentlyContinue
+        if (-not $apiReady) {
+            $detail = Get-Content $stderr -Tail 30 -ErrorAction SilentlyContinue
             if ($backendProcess -and -not $backendProcess.HasExited) { Stop-Process -Id $backendProcess.Id -Force }
-            throw "FastAPI did not become ready. See backend\logs\api.stderr.log. $($detail -join ' ')"
+            throw "The project API did not become ready with its required routes. See backend\logs\api-$apiPort.stderr.log. $($detail -join ' ')"
         }
     }
+    $env:VITE_API_PROXY_TARGET = "http://127.0.0.1:$apiPort"
 
     $frontendPort = 5173
     $listeners = netstat -ano -p tcp
@@ -73,7 +97,7 @@ try {
     try {
         npm run build
         if ($LASTEXITCODE -ne 0) { throw 'Frontend build failed. Fix the reported build errors and retry.' }
-        Write-Host "InternTrack API is healthy at http://127.0.0.1:8000/api/health"
+        Write-Host "InternTrack API is healthy at http://127.0.0.1:$apiPort/api/health"
         Write-Host "Starting the full app at http://localhost:$frontendPort"
         npm run preview -- --port $frontendPort
         if ($LASTEXITCODE -ne 0) { throw 'The frontend stopped with an error.' }
@@ -85,3 +109,4 @@ finally {
         Stop-Process -Id $backendProcess.Id -Force -ErrorAction SilentlyContinue
     }
 }
+
