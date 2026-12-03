@@ -1,0 +1,27 @@
+
+# Python environment
+.venv/
+**/.venv/
+__pycache__/
+*.pyc
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Frontend dependencies
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+
+# Editor files
+.vscode/
+.idea/
+.DS_Store
