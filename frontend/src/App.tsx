@@ -17,6 +17,7 @@ import {
   LogOut,
   MessageSquareText,
   Plus,
+  Printer,
   RefreshCw,
   ShieldCheck,
   Sparkles,
@@ -27,7 +28,9 @@ import {
   Zap,
 } from 'lucide-react';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+// In development, Vite proxies /api to FastAPI. For a deployed frontend,
+// provide VITE_API_URL (for example https://api.example.com/api).
+const API = (import.meta.env.VITE_API_URL || '/api').replace(/\/$/, '');
 const TOKEN_KEY = 'token';
 
 type Role = 'intern' | 'tl';
@@ -39,6 +42,8 @@ type User = {
   department: string;
   team_lead_id?: number | null;
 };
+type WeeklyReport = { id: number; intern_id: number; week: string; accomplished: string; learned: string; blockers: string; next_goals: string; created_at: string };
+type ProgressSnapshot = { intern_id: number; tasks_total: number; tasks_completed: number; task_completion_pct: number; weekly_reports: number; weekly_report_streak: number; badges: Array<{ id: string; name: string; description: string; earned: boolean }> };
 type Task = {
   id: number;
   title: string;
@@ -79,8 +84,13 @@ type EvaluationResult = {
 };
 type ReviewRow = { task: Task; submission: EvaluationResult };
 
-const errorMessage = (error: any, fallback: string) =>
-  error?.response?.data?.detail || error?.message || fallback;
+const errorMessage = (error: any, fallback: string) => {
+  if (!error?.response && (error?.code === 'ERR_NETWORK' || error?.message === 'Network Error')) {
+    return 'Can’t reach the InternTrack service. Start the backend with start-interntrack.ps1, then retry.';
+  }
+  if (error?.code === 'ECONNABORTED') return 'The service took too long to respond. Please retry.';
+  return error?.response?.data?.detail || error?.message || fallback;
+};
 
 export default function App() {
   const sceneRef = useRef<HTMLDivElement>(null);
@@ -91,6 +101,9 @@ export default function App() {
   const [stats, setStats] = useState<any>({});
   const [users, setUsers] = useState<User[]>([]);
   const [reviewRows, setReviewRows] = useState<ReviewRow[]>([]);
+  const [weeklyReports, setWeeklyReports] = useState<WeeklyReport[]>([]);
+  const [progressSnapshots, setProgressSnapshots] = useState<ProgressSnapshot[]>([]);
+  const [caseSheet, setCaseSheet] = useState<any | null>(null);
   const [selected, setSelected] = useState<Task | null>(null);
   const [submissionHistory, setSubmissionHistory] = useState<EvaluationResult[]>([]);
   const [result, setResult] = useState<EvaluationResult | null>(null);
@@ -119,6 +132,7 @@ export default function App() {
     blockers: '',
     next_goals: '',
   });
+  const [internForm, setInternForm] = useState({ name: '', email: '', password: '', department: 'Technology' });
 
   const headers = useMemo(() => ({ Authorization: 'Bearer ' + token }), [token]);
   const interns = users.filter((person) => person.role === 'intern');
@@ -139,7 +153,7 @@ export default function App() {
         });
       }
 
-      const [taskResponse, statsResponse, userResponse, submissionResponse] = await Promise.all([
+      const [taskResponse, statsResponse, userResponse, submissionResponse, reportResponse, progressResponse] = await Promise.all([
         axios.get(API + '/tasks', { headers }),
         axios.get(API + '/dashboard', { headers }),
         currentUser.role === 'tl'
@@ -148,12 +162,16 @@ export default function App() {
         currentUser.role === 'tl'
           ? axios.get(API + '/submissions', { headers })
           : Promise.resolve({ data: [] }),
+        axios.get(API + '/weekly-reports', { headers }),
+        axios.get(API + '/progress', { headers }),
       ]);
       const taskData = taskResponse.data as Task[];
       setUser(currentUser);
       setTasks(taskData);
       setStats(statsResponse.data);
       setUsers(userResponse.data as User[]);
+      setWeeklyReports(reportResponse.data as WeeklyReport[]);
+      setProgressSnapshots(currentUser.role === 'tl' ? progressResponse.data.interns : [progressResponse.data]);
 
       if (currentUser.role === 'tl') {
         const taskById = new Map(taskData.map((task) => [task.id, task]));
@@ -194,6 +212,14 @@ export default function App() {
 
   useEffect(() => {
     if (token) void refresh();
+    const interval = token
+      ? window.setInterval(() => {
+          if (document.visibilityState === 'visible') void refresh();
+        }, 30_000)
+      : undefined;
+    return () => {
+      if (interval) window.clearInterval(interval);
+    };
     // The request should rerun only when the authenticated token changes.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
@@ -338,6 +364,37 @@ export default function App() {
     }
   }
 
+  async function createIntern(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const response = await axios.post(API + '/users', internForm, { headers });
+      setSuccess(`${response.data.name} was added to your team. Share the initial password securely.`);
+      setInternForm({ name: '', email: '', password: '', department: 'Technology' });
+      await refresh();
+    } catch (requestError: any) {
+      setError(errorMessage(requestError, 'Intern could not be added.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openCaseSheet(intern: User) {
+    setBusy(true);
+    setError('');
+    try {
+      const response = await axios.get(API + '/interns/' + intern.id + '/case-sheet', { headers });
+      setCaseSheet(response.data);
+      setPage('Intern case sheet');
+    } catch (requestError: any) {
+      setError(errorMessage(requestError, 'The intern case sheet could not be loaded.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function approve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!result) return;
@@ -369,6 +426,7 @@ export default function App() {
       await axios.post(API + '/weekly-reports', report, { headers });
       setSuccess('Weekly report submitted.');
       setReport({ ...report, accomplished: '', learned: '', blockers: '', next_goals: '' });
+      await refresh();
     } catch (requestError: any) {
       setError(errorMessage(requestError, 'Weekly report could not be submitted.'));
     } finally {
@@ -423,12 +481,12 @@ export default function App() {
                 <div className="core-ring ring-inner" />
                 <div className="core-light"><Sparkles size={23} /></div>
               </div>
-              <div className="scene-caption"><span className="live-dot" /> PLIX DIGITAL WORKSPACE <span>01 / 04</span></div>
+              <div className="scene-caption"><span className="live-dot" /> PIXEL DIGITAL WORKSPACE <span>01 / 04</span></div>
               <div className="scene-tag tag-left"><Target size={14} /> GOALS IN FOCUS</div>
               <div className="scene-tag tag-right"><Activity size={14} /> PROGRESS, IN VIEW</div>
             </div>
             <div className="story-footer">
-              <span>Powered by <b>Plix Web Solutions</b></span>
+              <span>Powered by <b>Pixel Web Solutions</b></span>
               <span>InternTrack AI <i>·</i> 2026</span>
             </div>
           </section>
@@ -477,7 +535,7 @@ export default function App() {
               <div><b>Role-based access</b><span>Intern and Team Lead workspaces</span></div>
               <ChevronRight size={16} />
             </div>
-            <div className="login-powered">A Plix Web Solutions product <span>·</span> Built for growth</div>
+            <div className="login-powered">A Pixel Web Solutions product <span>·</span> Built for growth</div>
           </section>
         </main>
       </div>
@@ -541,7 +599,7 @@ export default function App() {
         <div className="sidebar-quote">
           <div className="quote-mark">“</div>
           <p>Good work grows when progress is visible.</p>
-          <span>PLIX PRINCIPLE 01</span>
+          <span>PIXEL PRINCIPLE 01</span>
         </div>
         <div className="sidebar-profile">
           <div className="avatar">{initials(user.name)}</div>
@@ -553,7 +611,7 @@ export default function App() {
             <LogOut size={17} />
           </button>
         </div>
-        <div className="sidebar-brandline">INTERNTRACK AI <span>BY PLIX</span></div>
+        <div className="sidebar-brandline">INTERNTRACK AI <span>BY PIXEL</span></div>
       </aside>
 
       <main className="main-area">
@@ -699,35 +757,55 @@ export default function App() {
 
         {page === 'My interns' && user.role === 'tl' && (
           <section className="content-section">
-            <SectionHeading title="Your interns" detail="People assigned to your team, with current work and review status." />
-            {interns.length ? (
-              <div className="intern-grid">
-                {interns.map((intern) => {
-                  const ownTasks = tasks.filter((task) => task.intern_id === intern.id);
-                  const ownReviews = reviewRows.filter((row) => row.task.intern_id === intern.id);
-                  const done = ownTasks.filter((task) => task.status === 'Completed').length;
-                  const awaiting = ownReviews.filter((row) => row.submission.status !== 'Approved' && row.submission.status !== 'Completed').length;
-                  return (
-                    <article className="intern-card surface-panel" key={intern.id}>
-                      <div className="intern-card-top">
-                        <div className="avatar avatar-large">{initials(intern.name)}</div>
-                        <span className="role-chip"><span className="live-dot" /> INTERN</span>
-                      </div>
-                      <h2>{intern.name}</h2>
-                      <p>{intern.email}</p>
-                      <div className="intern-progress"><div><span>Task progress</span><b>{done} / {ownTasks.length}</b></div><ProgressBar value={ownTasks.length ? (done / ownTasks.length) * 100 : 0} /></div>
-                      <div className="intern-card-foot">
-                        <span><FileText size={14} /> {ownTasks.length} tasks</span>
-                        <span className={awaiting ? 'review-count attention' : 'review-count'}><MessageSquareText size={14} /> {awaiting} to review</span>
-                      </div>
-                      <button className="card-link" onClick={() => setPage('Tasks & reviews')}>View assigned work <ArrowUpRight size={15} /></button>
-                    </article>
-                  );
-                })}
+            <div className="intern-management-grid">
+              <div className="surface-panel intern-create-panel">
+                <div className="panel-kicker"><Plus size={15} /> TEAM SETUP</div>
+                <h2>Add an intern</h2>
+                <p className="panel-intro">New interns are assigned directly to your team and visible only to you.</p>
+                <form onSubmit={createIntern} className="stack-form">
+                  <label htmlFor="intern-name">Full name</label>
+                  <input id="intern-name" required maxLength={120} value={internForm.name} onChange={(event) => setInternForm({ ...internForm, name: event.target.value })} />
+                  <label htmlFor="intern-email">Company email</label>
+                  <input id="intern-email" type="email" required value={internForm.email} onChange={(event) => setInternForm({ ...internForm, email: event.target.value })} />
+                  <label htmlFor="intern-password">Initial password <span>MINIMUM 8 CHARACTERS</span></label>
+                  <input id="intern-password" type="password" minLength={8} maxLength={128} required value={internForm.password} onChange={(event) => setInternForm({ ...internForm, password: event.target.value })} />
+                  <label htmlFor="intern-department">Department</label>
+                  <input id="intern-department" value={internForm.department} onChange={(event) => setInternForm({ ...internForm, department: event.target.value })} />
+                  <button className="primary action-button" disabled={busy}><Plus size={16} /> {busy ? 'Adding intern…' : 'Add to my team'}</button>
+                </form>
               </div>
-            ) : (
-              <EmptyPanel title="No interns assigned" detail="Interns assigned to you will appear here." />
-            )}
+              <div className="intern-team-panel">
+                <SectionHeading title="Your interns" detail="Track each intern’s tasks, weekly rhythm, and three-month case sheet." />
+                {interns.length ? (
+                  <div className="intern-grid">
+                    {interns.map((intern) => {
+                      const ownTasks = tasks.filter((task) => task.intern_id === intern.id);
+                      const ownReviews = reviewRows.filter((row) => row.task.intern_id === intern.id);
+                      const done = ownTasks.filter((task) => task.status === 'Completed').length;
+                      const awaiting = ownReviews.filter((row) => row.submission.status !== 'Approved' && row.submission.status !== 'Completed').length;
+                      const progressData = progressSnapshots.find((item) => item.intern_id === intern.id);
+                      return (
+                        <article className="intern-card surface-panel" key={intern.id}>
+                          <div className="intern-card-top"><div className="avatar avatar-large">{initials(intern.name)}</div><span className="role-chip"><span className="live-dot" /> INTERN</span></div>
+                          <h2>{intern.name}</h2>
+                          <p>{intern.email}</p>
+                          <div className="intern-progress"><div><span>Task progress</span><b>{done} / {ownTasks.length}</b></div><ProgressBar value={ownTasks.length ? (done / ownTasks.length) * 100 : 0} /></div>
+                          <div className="intern-card-foot">
+                            <span><FileText size={14} /> {ownTasks.length} tasks</span>
+                            <span className={awaiting ? 'review-count attention' : 'review-count'}><MessageSquareText size={14} /> {awaiting} to review</span>
+                          </div>
+                          <div className="intern-streak"><Sparkles size={14} /> {progressData?.weekly_report_streak || 0}-week report streak <span>·</span> {progressData?.weekly_reports || 0} check-ins</div>
+                          <button className="card-link" onClick={() => void openCaseSheet(intern)} disabled={busy}>Open 3-month case sheet <ArrowUpRight size={15} /></button>
+                          <button className="card-link secondary-card-link" onClick={() => setPage('Tasks & reviews')}>Manage assigned work <ArrowRight size={15} /></button>
+                        </article>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <EmptyPanel title="No interns assigned yet" detail="Add an intern with the form. They will be assigned to your team automatically." />
+                )}
+              </div>
+            </div>
           </section>
         )}
 
@@ -787,6 +865,52 @@ export default function App() {
           </section>
         )}
 
+        {page === 'Intern case sheet' && user.role === 'tl' && caseSheet && (
+          <section className="content-section case-sheet-page">
+            <div className="case-sheet-actions">
+              <button className="back-link" onClick={() => setPage('My interns')}><ArrowRight size={15} /> Back to your interns</button>
+              <button className="secondary-button" onClick={() => window.print()}><Printer size={15} /> Print case sheet</button>
+            </div>
+            <article className="surface-panel case-sheet-header">
+              <div>
+                <div className="panel-kicker"><FileText size={15} /> THREE-MONTH PERFORMANCE CASE SHEET</div>
+                <h2>{caseSheet.intern.name}</h2>
+                <p>{caseSheet.intern.email} <span>·</span> {caseSheet.intern.department} <span>·</span> Team Lead: {caseSheet.intern.team_lead}</p>
+              </div>
+              <div className="case-sheet-duration"><b>{caseSheet.intern.days_elapsed}</b><span>days elapsed</span><small>{caseSheet.intern.days_remaining} days remaining</small></div>
+            </article>
+            <div className="case-sheet-metrics">
+              <MetricCard icon={<ClipboardIcon size={16} />} label="Tasks completed" value={`${caseSheet.summary.tasks_completed}/${caseSheet.summary.tasks_total}`} detail={`${caseSheet.summary.task_completion_pct}% complete`} />
+              <MetricCard icon={<Upload size={16} />} label="Submissions" value={caseSheet.summary.submissions} detail={`${caseSheet.summary.average_submitted_completion_pct ?? '—'}% average self-reported completion`} />
+              <MetricCard icon={<CalendarDays size={16} />} label="Weekly reports" value={caseSheet.summary.weekly_reports} detail={`${caseSheet.summary.weekly_report_streak}-week current streak`} />
+              <MetricCard icon={<ShieldCheck size={16} />} label="Official TL average" value={caseSheet.summary.official_team_lead_average == null ? '—' : `${caseSheet.summary.official_team_lead_average}%`} detail="Official reviews only" />
+            </div>
+            <div className="case-sheet-columns">
+              <section className="surface-panel case-sheet-section">
+                <SectionHeading title="Assigned tasks" detail="Completion and submission history" />
+                {caseSheet.tasks.length ? <div className="case-task-list">{caseSheet.tasks.map((task: any) => (
+                  <div className="case-task-row" key={task.id}><div><b>{task.title}</b><span>{task.attempts} submission{task.attempts === 1 ? '' : 's'} <i>·</i> {task.deadline ? `Due ${formatDate(task.deadline)}` : 'No deadline'}</span></div><span className={'status-chip ' + statusTone(task.status)}>{task.status}</span></div>
+                ))}</div> : <p className="muted-copy">No tasks have been assigned yet.</p>}
+              </section>
+              <section className="surface-panel case-sheet-section">
+                <SectionHeading title="Achievements" detail="Milestones earned from recorded work" />
+                <div className="case-badges">{caseSheet.badges.map((badge: any) => <div className={badge.earned ? 'case-badge earned' : 'case-badge'} key={badge.id}><Sparkles size={15} /><div><b>{badge.name}</b><span>{badge.description}</span></div><strong>{badge.earned ? 'EARNED' : 'IN PROGRESS'}</strong></div>)}</div>
+              </section>
+            </div>
+            <section className="surface-panel case-sheet-section">
+              <SectionHeading title="Submission and review record" detail="AI scores are advisory; official Team Lead scores remain separate." />
+              {caseSheet.submissions.length ? <div className="case-table-wrap"><table className="case-table"><thead><tr><th>Task / attempt</th><th>Submitted</th><th>Completion</th><th>AI score</th><th>TL score</th><th>TL feedback</th></tr></thead><tbody>{caseSheet.submissions.map((item: any) => <tr key={item.id}><td><b>{item.task_title}</b><span>Attempt #{item.attempt}</span></td><td>{item.created_at ? formatDate(item.created_at.slice(0, 10)) : '—'}</td><td>{item.completion_pct}%</td><td>{item.ai_score == null ? '—' : `${Math.round(item.ai_score)}%`}</td><td>{item.team_lead_score == null ? 'Pending' : `${Math.round(item.team_lead_score)}%`}</td><td>{item.feedback || '—'}</td></tr>)}</tbody></table></div> : <p className="muted-copy">Submissions and reviews will appear here as tasks are completed.</p>}
+            </section>
+            <div className="case-sheet-columns">
+              <section className="surface-panel case-sheet-section">
+                <SectionHeading title="Weekly progress reports" detail="Learning activities and check-ins submitted by the intern" />
+                {caseSheet.weekly_reports.length ? <div className="case-report-list">{caseSheet.weekly_reports.map((item: any) => <article key={item.id}><div className="case-report-heading"><b>{item.week}</b><span>{item.created_at ? formatDate(item.created_at.slice(0, 10)) : ''}</span></div><p><strong>Accomplished</strong>{item.accomplished}</p><p><strong>Learned</strong>{item.learned}</p>{item.blockers && <p><strong>Blockers</strong>{item.blockers}</p>}{item.next_goals && <p><strong>Next goals</strong>{item.next_goals}</p>}</article>)}</div> : <p className="muted-copy">No weekly reports submitted yet.</p>}
+              </section>
+              <section className="surface-panel case-sheet-decision"><div className="panel-kicker"><ShieldCheck size={15} /> HUMAN REVIEW</div><h2>Decision support</h2><p>{caseSheet.decision_support.note}</p><div className="decision-status">{caseSheet.decision_support.status}</div><small>Generated {formatDate(caseSheet.generated_at.slice(0, 10))}. This evidence summary does not make an automatic hiring decision.</small></section>
+            </div>
+          </section>
+        )}
+
         {page === 'Weekly report' && user.role === 'intern' && (
           <section className="content-section">
             <div className="surface-panel report-panel">
@@ -812,13 +936,23 @@ export default function App() {
 
         {page === 'Learning activities' && user.role === 'intern' && (
           <section className="content-section">
-            <div className="surface-panel learning-panel">
-              <div className="panel-kicker"><BookOpen size={15} /> LEARNING JOURNAL</div>
-              <h2>Keep building your skills</h2>
-              <p className="panel-intro">Learning activity tracking is a separate part of the InternTrack roadmap. Your task assignments and weekly reports are available now.</p>
-              <div className="learning-note"><Sparkles size={17} /><div><b>Stay curious</b><span>Use your weekly check-in to record the tools, concepts, and practices you explored.</span></div></div>
-              <button className="secondary-button" onClick={() => setPage('Weekly report')}>Open weekly report <ArrowRight size={15} /></button>
+            <div className="learning-summary-grid">
+              <section className="surface-panel learning-panel">
+                <div className="panel-kicker"><BookOpen size={15} /> LEARNING JOURNAL</div>
+                <h2>Your learning activities</h2>
+                <p className="panel-intro">Learning notes come from your saved weekly progress reports and are visible to your assigned Team Lead.</p>
+                <div className="learning-metrics"><div><span>Tasks complete</span><b>{progressSnapshots[0]?.tasks_completed || 0} / {progressSnapshots[0]?.tasks_total || 0}</b></div><div><span>Weekly check-ins</span><b>{progressSnapshots[0]?.weekly_reports || 0}</b></div><div><span>Current streak</span><b>{progressSnapshots[0]?.weekly_report_streak || 0} weeks</b></div></div>
+                <button className="secondary-button" onClick={() => setPage('Weekly report')}>Submit weekly report <ArrowRight size={15} /></button>
+              </section>
+              <section className="surface-panel learning-badges">
+                <SectionHeading title="Milestones" detail="Badges update from your task and report activity." />
+                <div className="case-badges">{(progressSnapshots[0]?.badges || []).map((badge) => <div className={badge.earned ? 'case-badge earned' : 'case-badge'} key={badge.id}><Sparkles size={15} /><div><b>{badge.name}</b><span>{badge.description}</span></div><strong>{badge.earned ? 'EARNED' : 'IN PROGRESS'}</strong></div>)}</div>
+              </section>
             </div>
+            <section className="surface-panel case-sheet-section learning-timeline">
+              <SectionHeading title="What you learned" detail="Recorded from your weekly reports" />
+              {weeklyReports.length ? <div className="case-report-list">{weeklyReports.map((item) => <article key={item.id}><div className="case-report-heading"><b>{item.week}</b><span>{formatDate(item.created_at.slice(0, 10))}</span></div><p><strong>Accomplished</strong>{item.accomplished}</p><p><strong>Learned</strong>{item.learned}</p>{item.blockers && <p><strong>Blockers</strong>{item.blockers}</p>}{item.next_goals && <p><strong>Next goals</strong>{item.next_goals}</p>}</article>)}</div> : <EmptyPanel title="No learning activities yet" detail="Submit your first weekly report to record your progress, learning, and goals." />}
+            </section>
           </section>
         )}
       </main>
@@ -836,7 +970,7 @@ function Brand({ compact = false }: { compact?: boolean }) {
       <div className="brand-symbol"><span /><span /><span /></div>
       <div className="brand-wordmark">
         <b>InternTrack <span>AI</span></b>
-        <small>POWERED BY PLIX WEB SOLUTIONS</small>
+        <small>POWERED BY PIXEL WEB SOLUTIONS</small>
       </div>
     </div>
   );
@@ -896,7 +1030,7 @@ function Overview({
           <div className="welcome-node"><Zap size={21} fill="currentColor" /></div>
           <div className="welcome-orbit-dot dot-a" />
           <div className="welcome-orbit-dot dot-b" />
-          <div className="welcome-art-label">PLIX <span>·</span> WORKSPACE</div>
+          <div className="welcome-art-label">PIXEL <span>·</span> WORKSPACE</div>
         </div>
         <div className="welcome-corner">01 <span>—</span> 04</div>
       </div>
@@ -933,7 +1067,7 @@ function Overview({
             <div><b>{isLead ? pendingReviews.length + ' submissions to review' : progress + '% task completion'}</b><span>{isLead ? 'From interns assigned to you' : 'Based on completed assignments'}</span></div>
             <ArrowUpRight size={16} />
           </div>
-          <div className="focus-footer"><span>POWERED BY PLIX</span><span>INTERNTRACK AI <i>·</i> 01</span></div>
+          <div className="focus-footer"><span>POWERED BY PIXEL</span><span>INTERNTRACK AI <i>·</i> 01</span></div>
         </section>
       </div>
 
@@ -1144,3 +1278,4 @@ function statusTone(status: string) {
   if (normalized.includes('review') || normalized === 'submitted') return 'pending';
   return 'active';
 }
+

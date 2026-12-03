@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jose import jwt, JWTError
 from passlib.context import CryptContext
-from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, ForeignKey, Float
+from sqlalchemy import create_engine, Column, Integer, String, Text, DateTime, ForeignKey, Float, inspect, text
 from sqlalchemy.orm import declarative_base, sessionmaker, Session
 from pydantic import BaseModel, EmailStr, ConfigDict, Field
 from dotenv import load_dotenv
@@ -32,6 +32,7 @@ class User(Base):
     role = Column(String(20), nullable=False)
     team_lead_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     department = Column(String(100), default="Technology")
+    internship_start = Column(DateTime, nullable=True, default=datetime.utcnow)
 
 class Task(Base):
     __tablename__ = "tasks"
@@ -77,7 +78,10 @@ class WeeklyReport(Base):
     created_at = Column(DateTime, default=datetime.utcnow)
 
 Base.metadata.create_all(engine)
-app = FastAPI(title="InternTrack AI API", version="1.0.0")
+if "users" in inspect(engine).get_table_names() and "internship_start" not in {column["name"] for column in inspect(engine).get_columns("users")}:
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE users ADD COLUMN internship_start DATETIME"))
+app = FastAPI(title="InternTrack AI API", version="1.1.0")
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 def db_dep():
@@ -103,12 +107,10 @@ seed()
 class LoginBody(BaseModel):
     email: EmailStr
     password: str
-class UserCreate(BaseModel):
-    name: str
+class InternCreate(BaseModel):
+    name: str = Field(min_length=2, max_length=120)
     email: EmailStr
-    password: str
-    role: str
-    team_lead_id: Optional[int] = None
+    password: str = Field(min_length=8, max_length=128)
     department: Optional[str] = "Technology"
 class TaskCreate(BaseModel):
     title: str
@@ -164,7 +166,7 @@ def require(*roles):
     return checker
 
 def user_dict(u):
-    return {"id":u.id,"name":u.name,"email":u.email,"role":u.role,"department":u.department,"team_lead_id":u.team_lead_id}
+    return {"id":u.id,"name":u.name,"email":u.email,"role":u.role,"department":u.department,"team_lead_id":u.team_lead_id,"internship_start":u.internship_start.isoformat() if u.internship_start else None}
 
 @app.get("/api/health")
 def health(): return {"status":"ok","service":"InternTrack AI API"}
@@ -189,13 +191,13 @@ def users(user=Depends(require("tl")), db: Session=Depends(db_dep)):
     return [user_dict(x) for x in q.order_by(User.name).all()]
 
 @app.post("/api/users")
-def create_user(body: UserCreate, user=Depends(require("admin")), db: Session=Depends(db_dep)):
-    if body.role not in ["intern","tl"]: raise HTTPException(400,"Role must be intern or tl")
+def create_user(body: InternCreate, user=Depends(require("tl")), db: Session=Depends(db_dep)):
     email=body.email.lower()
     if db.query(User).filter_by(email=email).first(): raise HTTPException(409,"Email already exists")
-    if body.role=="intern" and (not body.team_lead_id or not db.get(User,body.team_lead_id) or db.get(User,body.team_lead_id).role!="tl"):
-        raise HTTPException(400,"Assign a valid Team Lead to the intern")
-    u=User(name=body.name,email=email,password_hash=pwd.hash(body.password),role=body.role,team_lead_id=body.team_lead_id,department=body.department)
+    name=body.name.strip()
+    if len(name)<2: raise HTTPException(422,"Name must contain at least two non-space characters")
+    department=(body.department or "Technology").strip() or "Technology"
+    u=User(name=name,email=email,password_hash=pwd.hash(body.password),role="intern",team_lead_id=user.id,department=department,internship_start=datetime.utcnow())
     db.add(u); db.commit(); db.refresh(u); return user_dict(u)
 
 @app.get("/api/tasks")
@@ -346,3 +348,53 @@ def get_reports(user=Depends(current_user),db:Session=Depends(db_dep)):
         intern_ids=[u.id for u in db.query(User).filter_by(team_lead_id=user.id).all()]
         q=q.filter(WeeklyReport.intern_id.in_(intern_ids))
     return [{"id":r.id,"intern_id":r.intern_id,"week":r.week,"accomplished":r.accomplished,"learned":r.learned,"blockers":r.blockers,"next_goals":r.next_goals,"created_at":r.created_at.isoformat()} for r in q.order_by(WeeklyReport.id.desc()).all()]
+
+def weekly_report_streak(reports):
+    weeks={report.created_at.date()-timedelta(days=report.created_at.isoweekday()-1) for report in reports if report.created_at}
+    if not weeks: return 0
+    today=datetime.utcnow().date()
+    current=today-timedelta(days=today.isoweekday()-1)
+    anchor=current if current in weeks else current-timedelta(days=7) if current-timedelta(days=7) in weeks else None
+    if anchor is None: return 0
+    streak=0
+    while anchor in weeks:
+        streak+=1
+        anchor-=timedelta(days=7)
+    return streak
+
+def progress_snapshot(intern,db):
+    tasks=db.query(Task).filter_by(intern_id=intern.id).all()
+    reports=db.query(WeeklyReport).filter_by(intern_id=intern.id).all()
+    completed=sum(task.status=="Completed" for task in tasks)
+    streak=weekly_report_streak(reports)
+    badge_catalog=[
+        ("first-delivery","First delivery","Complete your first assigned task.",completed>=1),
+        ("three-deliveries","Reliable delivery","Complete three assigned tasks.",completed>=3),
+        ("weekly-check-in","Weekly check-in","Submit a weekly progress report.",len(reports)>=1),
+        ("three-week-streak","Three-week streak","Submit a report in three consecutive weeks.",streak>=3),
+    ]
+    return {"intern_id":intern.id,"tasks_total":len(tasks),"tasks_completed":completed,"task_completion_pct":round(completed*100/len(tasks)) if tasks else 0,"weekly_reports":len(reports),"weekly_report_streak":streak,"badges":[{"id":key,"name":name,"description":description,"earned":earned} for key,name,description,earned in badge_catalog]}
+
+@app.get("/api/progress")
+def intern_progress(user=Depends(current_user),db:Session=Depends(db_dep)):
+    if user.role=="intern": return progress_snapshot(user,db)
+    intern_ids=[intern.id for intern in db.query(User).filter_by(role="intern",team_lead_id=user.id).all()]
+    return {"interns":[progress_snapshot(intern,db) for intern in db.query(User).filter(User.id.in_(intern_ids)).all()]}
+
+@app.get("/api/interns/{intern_id}/case-sheet")
+def intern_case_sheet(intern_id:int,user=Depends(require("tl")),db:Session=Depends(db_dep)):
+    intern=db.get(User,intern_id)
+    if not intern or intern.role!="intern" or intern.team_lead_id!=user.id: raise HTTPException(404,"Intern not found in your team")
+    tasks=db.query(Task).filter_by(intern_id=intern.id,team_lead_id=user.id).order_by(Task.created_at).all()
+    task_ids=[task.id for task in tasks]
+    submissions=db.query(Submission).filter(Submission.task_id.in_(task_ids)).order_by(Submission.created_at).all() if task_ids else []
+    reports=db.query(WeeklyReport).filter_by(intern_id=intern.id).order_by(WeeklyReport.created_at.desc()).all()
+    task_by_id={task.id:task for task in tasks}
+    reviewed_scores=[sub.tl_score for sub in submissions if sub.tl_score is not None]
+    start=intern.internship_start or min([item.created_at for item in [*tasks,*submissions,*reports] if item.created_at],default=datetime.utcnow())
+    elapsed=max(0,(datetime.utcnow()-start).days)
+    task_rows=[{"id":task.id,"title":task.title,"status":task.status,"deadline":task.deadline,"created_at":task.created_at.isoformat() if task.created_at else None,"attempts":sum(sub.task_id==task.id for sub in submissions)} for task in tasks]
+    submission_rows=[{"id":sub.id,"task_id":sub.task_id,"task_title":task_by_id[sub.task_id].title,"attempt":sub.attempt,"completion_pct":sub.completion_pct,"ai_score":sub.ai_score,"team_lead_score":sub.tl_score,"feedback":sub.tl_remarks,"status":sub.status,"created_at":sub.created_at.isoformat() if sub.created_at else None} for sub in submissions]
+    report_rows=[{"id":report.id,"week":report.week,"accomplished":report.accomplished,"learned":report.learned,"blockers":report.blockers,"next_goals":report.next_goals,"created_at":report.created_at.isoformat() if report.created_at else None} for report in reports]
+    return {"generated_at":datetime.utcnow().isoformat(),"program_duration_days":90,"intern":{"id":intern.id,"name":intern.name,"email":intern.email,"department":intern.department,"team_lead":user.name,"internship_start":start.isoformat(),"days_elapsed":elapsed,"days_remaining":max(0,90-elapsed)},"summary":{"tasks_total":len(tasks),"tasks_completed":sum(task.status=="Completed" for task in tasks),"task_completion_pct":round(sum(task.status=="Completed" for task in tasks)*100/len(tasks)) if tasks else 0,"submissions":len(submissions),"average_submitted_completion_pct":round(sum(sub.completion_pct for sub in submissions)/len(submissions)) if submissions else None,"weekly_reports":len(reports),"weekly_report_streak":weekly_report_streak(reports),"official_team_lead_average":round(sum(reviewed_scores)/len(reviewed_scores),1) if reviewed_scores else None,"ai_scores_are_advisory":True},"badges":progress_snapshot(intern,db)["badges"],"tasks":task_rows,"submissions":submission_rows,"weekly_reports":report_rows,"decision_support":{"status":"Human review required","note":"This case sheet summarizes recorded evidence to support the Team Lead’s three-month assessment. It does not make an automatic hiring decision."}}
+
