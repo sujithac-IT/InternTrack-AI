@@ -1,37 +1,1146 @@
-import React,{useEffect,useState}from'react';import axios from'axios';import{Activity,BookOpen,CheckCircle2,ChevronRight,ClipboardList,Clock,FileText,Flame,LayoutDashboard,LogOut,Plus,RefreshCw,ShieldCheck,Star,Upload,Users,Zap}from'lucide-react';
-const API='http://localhost:8000/api';type User={id:number;name:string;email:string;role:string;department:string};
-export default function App(){
- const[token,setToken]=useState(localStorage.getItem('token')||'');const[user,setUser]=useState<User|null>(null);const[page,setPage]=useState('Overview');const[tasks,setTasks]=useState<any[]>([]);const[stats,setStats]=useState<any>({});const[users,setUsers]=useState<any[]>([]);const[selected,setSelected]=useState<any>(null);const[result,setResult]=useState<any>(null);const[busy,setBusy]=useState(false);const[error,setError]=useState('');const[success,setSuccess]=useState('');
- const[loginEmail,setLoginEmail]=useState('intern@company.com');const[loginPassword,setLoginPassword]=useState('Demo@123');
- const[submission,setSubmission]=useState('');const[github,setGithub]=useState('');const[completion,setCompletion]=useState(100);const[file,setFile]=useState<File|null>(null);
- const[taskForm,setTaskForm]=useState({title:'',description:'',intern_id:'',deadline:'',criteria:''});
- const[review,setReview]=useState({score:'',remarks:''});
- const[report,setReport]=useState({week:'Week 1',accomplished:'',learned:'',blockers:'',next_goals:''});
- const headers={Authorization:`Bearer ${token}`};
- async function refresh(){if(!token)return;try{const [me,t,s]=await Promise.all([axios.get(API+'/auth/me',{headers}),axios.get(API+'/tasks',{headers}),axios.get(API+'/dashboard',{headers})]);setUser(me.data);setTasks(t.data);setStats(s.data);if(me.data.role!=='intern'){const u=await axios.get(API+'/users',{headers});setUsers(u.data)}}catch(e:any){setError(e.response?.data?.detail||'Could not load dashboard')}}
- useEffect(()=>{if(token)refresh()},[token]);
- async function login(e:any){e.preventDefault();setBusy(true);setError('');try{const r=await axios.post(API+'/auth/login',{email:loginEmail,password:loginPassword});localStorage.setItem('token',r.data.access_token);setToken(r.data.access_token)}catch(e:any){setError(e.response?.data?.detail||'Login failed')}finally{setBusy(false)}}
- function logout(){localStorage.removeItem('token');setToken('');setUser(null);setResult(null);setPage('Overview')}
- async function submitTask(e:any){e.preventDefault();if(!selected)return;setBusy(true);setError('');setSuccess('');try{const fd=new FormData();fd.append('content',submission);fd.append('github_url',github);fd.append('completion_pct',String(completion));if(file)fd.append('file',file);const r=await axios.post(`${API}/tasks/${selected.id}/submit`,fd,{headers:{...headers,'Content-Type':'multipart/form-data'}});setResult(r.data);setSuccess('Evaluation completed and attempt saved.');await refresh()}catch(e:any){setError(e.response?.data?.detail||'Submission failed')}finally{setBusy(false)}}
- async function openTask(t:any){setSelected(t);setResult(null);setSubmission('');setGithub('');setFile(null);setPage('Task workspace');try{const r=await axios.get(`${API}/tasks/${t.id}/submissions`,{headers});setResult(r.data.length?r.data[r.data.length-1]:null)}catch{}}
- async function createTask(e:any){e.preventDefault();try{await axios.post(API+'/tasks',{...taskForm,intern_id:Number(taskForm.intern_id),criteria:taskForm.criteria.split('\n').filter(Boolean)},{headers});setSuccess('Task created');setTaskForm({title:'',description:'',intern_id:'',deadline:'',criteria:''});await refresh()}catch(e:any){setError(e.response?.data?.detail||'Task creation failed')}}
- async function approve(e:any){e.preventDefault();try{await axios.post(`${API}/submissions/${result.id}/review`,{score:Number(review.score),remarks:review.remarks},{headers});setSuccess('Official Team Lead review saved');await refresh()}catch(e:any){setError(e.response?.data?.detail||'Review failed')}}
- async function sendReport(e:any){e.preventDefault();try{await axios.post(API+'/weekly-reports',report,{headers});setSuccess('Weekly report submitted');setReport({...report,accomplished:'',learned:'',blockers:'',next_goals:''})}catch(e:any){setError(e.response?.data?.detail||'Report failed')}}
- if(!token||!user)return <div className="login-shell"><div className="login-card"><div className="brand-mark"><Zap size={25}/></div><div className="eyebrow">WORKFORCE INTELLIGENCE PLATFORM</div><h1>InternTrack <span>AI</span></h1><p className="muted">Your internship progress, evaluated intelligently.</p><form onSubmit={login}><label>Company email</label><input type="email" value={loginEmail} onChange={e=>setLoginEmail(e.target.value)} placeholder="you@company.com" required/><label>Password</label><input type="password" value={loginPassword} onChange={e=>setLoginPassword(e.target.value)} placeholder="Enter your password" required/><button className="primary full" disabled={busy}>{busy?'Signing in…':'Sign in to workspace'} <ChevronRight size={17}/></button></form>{error&&<div className="alert">{error}</div>}<div className="login-foot"><ShieldCheck size={15}/> Secure role-based company access</div><div className="demo-box"><b>Prototype test accounts</b><br/>Intern: intern@company.com · Demo@123<br/>Team Lead: lead@company.com · Demo@123<br/>Admin: admin@company.com · Demo@123</div></div></div>;
- const nav=user.role==='intern'?['Overview','My Tasks','Learning activities','Weekly report']:user.role==='tl'?['Overview','My Interns','Task management','Review queue']:['Overview','My Interns','Task management'];
- const title=page==='Overview'?'Overview':page;
- return <div className="app"><aside className="sidebar"><div className="brand"><div className="brand-mark"><Zap size={21}/></div><div><b>InternTrack <span>AI</span></b><small>PEOPLE & PERFORMANCE</small></div></div><div className="workspace-label">WORKSPACE</div>{nav.map((n,i)=><button key={n} className={'nav '+(page===n?'active':'')} onClick={()=>{setPage(n);setSelected(null);setResult(null)}}>{[<LayoutDashboard/>,<ClipboardList/>,<Activity/>,<BookOpen/>][i]}{n}</button>)}<div className="sidebar-bottom"><div className="avatar">{user.name.split(' ').map(x=>x[0]).join('').slice(0,2)}</div><div className="profile"><b>{user.name}</b><small>{user.role.toUpperCase()} · {user.department}</small></div><button className="icon-btn" onClick={logout}><LogOut size={17}/></button></div></aside>
- <main className="main"><header><div><div className="eyebrow">INTERNTRACK AI / {user.role.toUpperCase()}</div><h2>{title}</h2></div><div className="header-right"><span className="live-dot"></span> Live workspace <button className="icon-btn" onClick={refresh}><RefreshCw size={17}/></button></div></header>
- {error&&<div className="alert">{error}<button onClick={()=>setError('')}>×</button></div>}{success&&<div className="success">{success}<button onClick={()=>setSuccess('')}>×</button></div>}
- {page==='Overview'&&<><div className="welcome"><div><div className="eyebrow light">YOUR WORKSPACE</div><h1>Hello, {user.name.split(' ')[0]} 👋</h1><p>Here is your internship progress at a glance.</p></div><div className="welcome-icon"><Activity size={42}/></div></div><div className="stats-grid"><Stat icon={<ClipboardList/>} label="Tasks assigned" value={stats.tasks_total||0}/><Stat icon={<CheckCircle2/>} label="Tasks completed" value={stats.tasks_completed||0}/><Stat icon={<Clock/>} label="Tasks pending" value={stats.tasks_pending||0}/><Stat icon={<Zap/>} label="Average AI accuracy" value={`${stats.average_ai_score||0}%`}/></div><div className="section-head"><div><h3>{user.role==='intern'?'Your assigned tasks':'Team task overview'}</h3><p className="muted">Work items and evaluation status</p></div><button className="text-btn" onClick={()=>setPage(user.role==='intern'?'My Tasks':'Task management')}>View all <ChevronRight size={15}/></button></div><TaskList tasks={tasks} onOpen={openTask}/></>}
- {page==='My Tasks'&&<><div className="section-head"><div><h3>Assigned tasks</h3><p className="muted">Select a task to submit your work and check its accuracy.</p></div></div><TaskList tasks={tasks} onOpen={openTask}/></>}
- {page==='Task workspace'&&selected&&<><button className="back" onClick={()=>setPage(user.role==='intern'?'My Tasks':'Task management')}>← Back to tasks</button><div className="task-detail"><div className="task-top"><span className="pill blue">TASK #{selected.id}</span><span className="pill">{selected.status}</span></div><h2>{selected.title}</h2><p>{selected.description}</p><h4>Acceptance criteria</h4><ul>{selected.criteria.map((c:string)=><li key={c}>{c}</li>)}</ul><div className="deadline"><Clock size={16}/> Deadline: {selected.deadline||'Not specified'}</div></div>{user.role==='intern'&&<div className="panel"><h3>Submit your work</h3><p className="muted">Add your implementation, a GitHub link or a supported source file.</p><form onSubmit={submitTask}><label>Work description / source code</label><textarea rows={8} value={submission} onChange={e=>setSubmission(e.target.value)} placeholder="Describe your solution or paste source code here…"/><label>GitHub repository URL (optional)</label><input value={github} onChange={e=>setGithub(e.target.value)} placeholder="https://github.com/username/repository"/><label>Attach source file (optional, max 10 MB)</label><input type="file" onChange={e=>setFile(e.target.files?.[0]||null)}/><label>Self-reported completion: {completion}%</label><input type="range" min="0" max="100" value={completion} onChange={e=>setCompletion(Number(e.target.value))}/><div className="range-labels"><span>0%</span><b>{completion}%</b><span>100%</span></div><button className="primary" disabled={busy}>{busy?'Evaluating submission…':<><Zap size={17}/> Check My Work</>}</button></form></div>}{result&&<Evaluation result={result}/ >}{user.role!=='intern'&&result&&<form className="panel" onSubmit={approve}><h3>Team Lead final review</h3><label>Official score (0–100)</label><input type="number" min="0" max="100" value={review.score} onChange={e=>setReview({...review,score:e.target.value})} required/><label>Remarks / justification</label><textarea value={review.remarks} onChange={e=>setReview({...review,remarks:e.target.value})} required/><button className="primary">Approve and save final score</button></form>}</>}
- {(page==='My Interns'||page==='Review queue')&&<div className="panel"><h3>{page}</h3><p className="muted">Interns assigned to your team and their task records.</p>{users.filter(u=>u.role==='intern').map(u=><div className="person-row" key={u.id}><div className="avatar">{u.name[0]}</div><div><b>{u.name}</b><small>{u.email}</small></div><span className="pill">{u.department}</span></div>)}</div>}
- {page==='Task management'&&<><div className="panel"><h3>Create a task</h3><form onSubmit={createTask}><label>Task title</label><input required value={taskForm.title} onChange={e=>setTaskForm({...taskForm,title:e.target.value})}/><label>Problem statement</label><textarea required rows={3} value={taskForm.description} onChange={e=>setTaskForm({...taskForm,description:e.target.value})}/><label>Assign to intern</label><select required value={taskForm.intern_id} onChange={e=>setTaskForm({...taskForm,intern_id:e.target.value})}><option value="">Select intern</option>{users.filter(u=>u.role==='intern').map(u=><option value={u.id} key={u.id}>{u.name} ({u.email})</option>)}</select><label>Deadline</label><input type="date" value={taskForm.deadline} onChange={e=>setTaskForm({...taskForm,deadline:e.target.value})}/><label>Acceptance criteria (one per line)</label><textarea rows={4} value={taskForm.criteria} onChange={e=>setTaskForm({...taskForm,criteria:e.target.value})} placeholder={'Required files exist\nCode handles edge cases\nREADME included'}/><button className="primary"><Plus size={17}/> Create and assign task</button></form></div><div className="section-head"><h3>Team tasks</h3></div><TaskList tasks={tasks} onOpen={openTask}/></>}
- {page==='Learning activities'&&<div className="panel"><h3>My learning activities</h3><p className="muted">Record verified courses, labs, checks and learning paths. This prototype keeps the learning tracker separate from task accuracy.</p><div className="activity-row"><BookOpen/> Google Skills / Course & Lab activity <span className="pill blue">Coming next</span></div><div className="activity-row"><Flame/> Learning streaks and badges <span className="pill">Prototype phase 2</span></div></div>}
- {page==='Weekly report'&&<div className="panel"><h3>Submit weekly progress report</h3><form onSubmit={sendReport}><label>Reporting week</label><input value={report.week} onChange={e=>setReport({...report,week:e.target.value})}/><label>Work accomplished</label><textarea required rows={3} value={report.accomplished} onChange={e=>setReport({...report,accomplished:e.target.value})}/><label>Skills learned</label><textarea required rows={2} value={report.learned} onChange={e=>setReport({...report,learned:e.target.value})}/><label>Challenges / blockers</label><textarea rows={2} value={report.blockers} onChange={e=>setReport({...report,blockers:e.target.value})}/><label>Goals for next week</label><textarea rows={2} value={report.next_goals} onChange={e=>setReport({...report,next_goals:e.target.value})}/><button className="primary">Submit weekly report</button></form></div>}
- </main></div>
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { FormEvent, PointerEvent, ReactNode } from 'react';
+import axios from 'axios';
+import {
+  Activity,
+  ArrowRight,
+  ArrowUpRight,
+  BookOpen,
+  CalendarDays,
+  CheckCircle2,
+  ChevronRight,
+  Clock3,
+  Code2,
+  FileCode2,
+  FileText,
+  LayoutDashboard,
+  LogOut,
+  MessageSquareText,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Target,
+  Upload,
+  Users,
+  X,
+  Zap,
+} from 'lucide-react';
+
+const API = import.meta.env.VITE_API_URL || 'http://localhost:8000/api';
+const TOKEN_KEY = 'token';
+
+type Role = 'intern' | 'tl';
+type User = {
+  id: number;
+  name: string;
+  email: string;
+  role: Role;
+  department: string;
+  team_lead_id?: number | null;
+};
+type Task = {
+  id: number;
+  title: string;
+  description: string;
+  criteria: string[];
+  deadline: string;
+  intern_id: number;
+  team_lead_id: number;
+  status: string;
+};
+type EvaluationResult = {
+  id: number;
+  task_id: number;
+  attempt: number;
+  completion_pct: number;
+  accuracy_score: number | null;
+  ai_score: number | null;
+  automated_score: number | null;
+  confidence: string;
+  model_id?: string | null;
+  criteria_results: Array<{ criterion: string; status: string; score: number; evidence?: string; reason?: string; missing_requirements?: string[]; technical_issues?: string[] }>;
+  feedback: {
+    summary?: string;
+    strengths?: string[];
+    improvements?: string[];
+    provider?: string;
+    missing_requirements?: string[];
+    technical_issues?: string[];
+    evaluation_error?: string;
+  };
+  provider: string;
+  status: string;
+  tl_score?: number | null;
+  tl_remarks?: string;
+  created_at: string;
+  content?: string;
+  file_name?: string;
+};
+type ReviewRow = { task: Task; submission: EvaluationResult };
+
+const errorMessage = (error: any, fallback: string) =>
+  error?.response?.data?.detail || error?.message || fallback;
+
+export default function App() {
+  const sceneRef = useRef<HTMLDivElement>(null);
+  const [token, setToken] = useState(() => localStorage.getItem(TOKEN_KEY) || '');
+  const [user, setUser] = useState<User | null>(null);
+  const [page, setPage] = useState('Overview');
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [stats, setStats] = useState<any>({});
+  const [users, setUsers] = useState<User[]>([]);
+  const [reviewRows, setReviewRows] = useState<ReviewRow[]>([]);
+  const [selected, setSelected] = useState<Task | null>(null);
+  const [submissionHistory, setSubmissionHistory] = useState<EvaluationResult[]>([]);
+  const [result, setResult] = useState<EvaluationResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [loginEmail, setLoginEmail] = useState('');
+  const [loginPassword, setLoginPassword] = useState('');
+  const [submission, setSubmission] = useState('');
+  const [github, setGithub] = useState('');
+  const [completion, setCompletion] = useState(100);
+  const [file, setFile] = useState<File | null>(null);
+  const [taskForm, setTaskForm] = useState({
+    title: '',
+    description: '',
+    intern_id: '',
+    deadline: '',
+    criteria: '',
+  });
+  const [review, setReview] = useState({ score: '', remarks: '' });
+  const [report, setReport] = useState({
+    week: 'Week 1',
+    accomplished: '',
+    learned: '',
+    blockers: '',
+    next_goals: '',
+  });
+
+  const headers = useMemo(() => ({ Authorization: 'Bearer ' + token }), [token]);
+  const interns = users.filter((person) => person.role === 'intern');
+  const internNames = useMemo(
+    () => new Map(interns.map((person) => [person.id, person.name])),
+    [interns],
+  );
+
+  async function refresh() {
+    if (!token) return;
+    setRefreshing(true);
+    try {
+      const meResponse = await axios.get(API + '/auth/me', { headers });
+      const currentUser = meResponse.data as User;
+      if (currentUser.role !== 'intern' && currentUser.role !== 'tl') {
+        throw Object.assign(new Error('Only Intern and Team Lead accounts can use this workspace.'), {
+          response: { status: 403 },
+        });
+      }
+
+      const [taskResponse, statsResponse, userResponse, submissionResponse] = await Promise.all([
+        axios.get(API + '/tasks', { headers }),
+        axios.get(API + '/dashboard', { headers }),
+        currentUser.role === 'tl'
+          ? axios.get(API + '/users', { headers })
+          : Promise.resolve({ data: [] }),
+        currentUser.role === 'tl'
+          ? axios.get(API + '/submissions', { headers })
+          : Promise.resolve({ data: [] }),
+      ]);
+      const taskData = taskResponse.data as Task[];
+      setUser(currentUser);
+      setTasks(taskData);
+      setStats(statsResponse.data);
+      setUsers(userResponse.data as User[]);
+
+      if (currentUser.role === 'tl') {
+        const taskById = new Map(taskData.map((task) => [task.id, task]));
+        const latestByTask = new Map<number, EvaluationResult>();
+        for (const item of submissionResponse.data as EvaluationResult[]) {
+          const latest = latestByTask.get(item.task_id);
+          if (!latest || item.attempt > latest.attempt) latestByTask.set(item.task_id, item);
+        }
+        setReviewRows(
+          Array.from(latestByTask.entries()).flatMap(([taskId, item]) => {
+            const task = taskById.get(taskId);
+            return task ? [{ task, submission: item }] : [];
+          }),
+        );
+      } else {
+        setReviewRows([]);
+      }
+      setError('');
+    } catch (requestError: any) {
+      const status = requestError?.response?.status;
+      if (status === 401 || status === 403) {
+        localStorage.removeItem(TOKEN_KEY);
+        setToken('');
+        setUser(null);
+        setError(
+          errorMessage(
+            requestError,
+            'Your session is no longer permitted. Sign in with an Intern or Team Lead account.',
+          ),
+        );
+      } else {
+        setError(errorMessage(requestError, 'Could not load your workspace.'));
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  useEffect(() => {
+    if (token) void refresh();
+    // The request should rerun only when the authenticated token changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  function moveScene(event: PointerEvent<HTMLDivElement>) {
+    if (event.pointerType === 'touch' || !sceneRef.current) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    const x = (event.clientX - bounds.left) / bounds.width - 0.5;
+    const y = (event.clientY - bounds.top) / bounds.height - 0.5;
+    const scene = sceneRef.current;
+    scene.style.setProperty('--far-x', x * -10 + 'px');
+    scene.style.setProperty('--far-y', y * -7 + 'px');
+    scene.style.setProperty('--near-x', x * -20 + 'px');
+    scene.style.setProperty('--near-y', y * -14 + 'px');
+    scene.style.setProperty('--tilt-x', y * 2.2 + 'deg');
+    scene.style.setProperty('--tilt-y', x * -3.2 + 'deg');
+  }
+
+  function resetScene() {
+    sceneRef.current?.style.setProperty('--far-x', '0px');
+    sceneRef.current?.style.setProperty('--far-y', '0px');
+    sceneRef.current?.style.setProperty('--near-x', '0px');
+    sceneRef.current?.style.setProperty('--near-y', '0px');
+    sceneRef.current?.style.setProperty('--tilt-x', '0deg');
+    sceneRef.current?.style.setProperty('--tilt-y', '0deg');
+  }
+
+  async function login(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    try {
+      const response = await axios.post(API + '/auth/login', {
+        email: loginEmail.trim(),
+        password: loginPassword,
+      });
+      const signedInUser = response.data.user as User | undefined;
+      if (signedInUser && signedInUser.role !== 'intern' && signedInUser.role !== 'tl') {
+        setError('Only Intern and Team Lead accounts can use this workspace.');
+        return;
+      }
+      localStorage.setItem(TOKEN_KEY, response.data.access_token);
+      setToken(response.data.access_token);
+      setUser(signedInUser || null);
+      setLoginPassword('');
+    } catch (loginError: any) {
+      setError(errorMessage(loginError, 'Could not sign in. Check your email and password.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function logout() {
+    localStorage.removeItem(TOKEN_KEY);
+    setToken('');
+    setUser(null);
+    setSelected(null);
+    setResult(null);
+    setSubmissionHistory([]);
+    setPage('Overview');
+    setError('');
+    setSuccess('');
+  }
+
+  async function openTask(task: Task) {
+    setSelected(task);
+    setResult(null);
+    setSubmissionHistory([]);
+    setSubmission('');
+    setGithub('');
+    setFile(null);
+    setPage('Task workspace');
+    try {
+      const response = await axios.get(API + '/tasks/' + task.id + '/submissions', { headers });
+      const history = response.data as EvaluationResult[];
+      setSubmissionHistory(history);
+      const latest = history[history.length - 1] || null;
+      setResult(latest);
+      if (latest) {
+        setReview({
+          score: latest.tl_score == null ? '' : String(latest.tl_score),
+          remarks: latest.tl_remarks || '',
+        });
+      } else {
+        setReview({ score: '', remarks: '' });
+      }
+    } catch (requestError: any) {
+      setError(errorMessage(requestError, 'Could not load submissions for this task.'));
+    }
+  }
+
+  async function submitTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected) return;
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      const formData = new FormData();
+      formData.append('content', submission);
+      formData.append('github_url', github);
+      formData.append('completion_pct', String(completion));
+      if (file) formData.append('file', file);
+      const response = await axios.post(
+        API + '/tasks/' + selected.id + '/submit',
+        formData,
+        { headers: { ...headers, 'Content-Type': 'multipart/form-data' } },
+      );
+      setResult(response.data);
+      setSubmissionHistory((history) => [...history, response.data]);
+      setSuccess('Your submission has been saved for Team Lead review.');
+      await refresh();
+    } catch (requestError: any) {
+      setError(errorMessage(requestError, 'Submission failed.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function createTask(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      await axios.post(
+        API + '/tasks',
+        {
+          ...taskForm,
+          intern_id: Number(taskForm.intern_id),
+          criteria: taskForm.criteria.split('\n').map((item) => item.trim()).filter(Boolean),
+        },
+        { headers },
+      );
+      setSuccess('Task assigned to your intern.');
+      setTaskForm({ title: '', description: '', intern_id: '', deadline: '', criteria: '' });
+      await refresh();
+    } catch (requestError: any) {
+      setError(errorMessage(requestError, 'Task creation failed.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approve(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!result) return;
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      await axios.post(
+        API + '/submissions/' + result.id + '/review',
+        { score: Number(review.score), remarks: review.remarks },
+        { headers },
+      );
+      setSuccess('Official Team Lead score and remarks saved.');
+      await refresh();
+      if (selected) await openTask(selected);
+    } catch (requestError: any) {
+      setError(errorMessage(requestError, 'Review could not be saved.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function sendReport(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setBusy(true);
+    setError('');
+    setSuccess('');
+    try {
+      await axios.post(API + '/weekly-reports', report, { headers });
+      setSuccess('Weekly report submitted.');
+      setReport({ ...report, accomplished: '', learned: '', blockers: '', next_goals: '' });
+    } catch (requestError: any) {
+      setError(errorMessage(requestError, 'Weekly report could not be submitted.'));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const navigation =
+    user?.role === 'intern'
+      ? [
+          { label: 'Overview', icon: LayoutDashboard },
+          { label: 'My tasks', icon: ClipboardIcon },
+          { label: 'Weekly report', icon: CalendarDays },
+          { label: 'Learning activities', icon: BookOpen },
+        ]
+      : [
+          { label: 'Overview', icon: LayoutDashboard },
+          { label: 'My interns', icon: Users },
+          { label: 'Tasks & reviews', icon: ClipboardIcon },
+          { label: 'Review queue', icon: MessageSquareText },
+        ];
+
+  if (!token) {
+    return (
+      <div className="login-shell" onPointerMove={moveScene} onPointerLeave={resetScene}>
+        <div className="scene-backdrop" aria-hidden="true" ref={sceneRef}>
+          <div className="scene-horizon" />
+          <div className="scene-floor" />
+          <div className="scene-orbit orbit-one" />
+          <div className="scene-orbit orbit-two" />
+          <div className="scene-monolith monolith-left" />
+          <div className="scene-monolith monolith-right" />
+          <div className="scene-signal signal-one" />
+          <div className="scene-signal signal-two" />
+        </div>
+        <main className="login-layout">
+          <section className="login-story">
+            <Brand />
+            <div className="story-copy">
+              <div className="eyebrow"><span className="eyebrow-line" /> INTERNSHIP WORKSPACE</div>
+              <h1>Grow with clarity.<br /><span>Build with purpose.</span></h1>
+              <p>
+                One focused space for meaningful work, thoughtful feedback, and steady progress.
+              </p>
+            </div>
+            <div className="story-scene" aria-hidden="true">
+              <div className="scene-frame frame-back" />
+              <div className="scene-frame frame-mid" />
+              <div className="scene-floor-lines" />
+              <div className="scene-core">
+                <div className="core-ring ring-outer" />
+                <div className="core-ring ring-inner" />
+                <div className="core-light"><Sparkles size={23} /></div>
+              </div>
+              <div className="scene-caption"><span className="live-dot" /> PLIX DIGITAL WORKSPACE <span>01 / 04</span></div>
+              <div className="scene-tag tag-left"><Target size={14} /> GOALS IN FOCUS</div>
+              <div className="scene-tag tag-right"><Activity size={14} /> PROGRESS, IN VIEW</div>
+            </div>
+            <div className="story-footer">
+              <span>Powered by <b>Plix Web Solutions</b></span>
+              <span>InternTrack AI <i>·</i> 2026</span>
+            </div>
+          </section>
+
+          <section className="login-panel">
+            <div className="mobile-brand"><Brand /></div>
+            <div className="login-panel-top">
+              <span className="secure-label"><ShieldCheck size={15} /> SECURE WORKSPACE</span>
+              <span className="login-index">01 <i>/</i> 02</span>
+            </div>
+            <div className="login-heading">
+              <div className="login-symbol"><Zap size={19} fill="currentColor" /></div>
+              <div className="eyebrow">WELCOME BACK</div>
+              <h2>Sign in to continue</h2>
+              <p>Use the company account assigned to you.</p>
+            </div>
+            <form onSubmit={login} className="login-form">
+              <label htmlFor="login-email">Company email</label>
+              <input
+                id="login-email"
+                type="email"
+                autoComplete="username"
+                value={loginEmail}
+                onChange={(event) => setLoginEmail(event.target.value)}
+                placeholder="you@company.com"
+                required
+              />
+              <label htmlFor="login-password">Password</label>
+              <input
+                id="login-password"
+                type="password"
+                autoComplete="current-password"
+                value={loginPassword}
+                onChange={(event) => setLoginPassword(event.target.value)}
+                placeholder="Enter your password"
+                required
+              />
+              <button className="primary sign-in-button" disabled={busy}>
+                <span>{busy ? 'Signing in…' : 'Enter workspace'}</span>
+                <ArrowRight size={17} />
+              </button>
+            </form>
+            {error && <div className="alert login-alert" role="alert">{error}</div>}
+            <div className="login-assurance">
+              <div className="assurance-icon"><ShieldCheck size={17} /></div>
+              <div><b>Role-based access</b><span>Intern and Team Lead workspaces</span></div>
+              <ChevronRight size={16} />
+            </div>
+            <div className="login-powered">A Plix Web Solutions product <span>·</span> Built for growth</div>
+          </section>
+        </main>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="session-shell">
+        <div className="session-card">
+          <Brand />
+          <div className="session-loader"><span /></div>
+          <h2>{error ? 'Workspace unavailable' : 'Opening your workspace'}</h2>
+          <p>{error || 'Connecting securely to InternTrack AI.'}</p>
+          <div className="session-actions">
+            <button className="secondary-button" onClick={() => void refresh()} disabled={refreshing}>
+              <RefreshCw size={15} /> {refreshing ? 'Retrying…' : 'Retry connection'}
+            </button>
+            <button className="text-button" onClick={logout}>Sign out</button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const completionRate = stats.tasks_total
+    ? Math.round((stats.tasks_completed / stats.tasks_total) * 100)
+    : 0;
+  const pendingReviews = reviewRows.filter(
+    ({ submission: item }) => item.status !== 'Approved' && item.status !== 'Completed',
+  );
+  const pageTitle = page === 'Overview' ? 'Overview' : page;
+
+  return (
+    <div className="app-shell" ref={sceneRef} onPointerMove={moveScene} onPointerLeave={resetScene}>
+      <div className="app-atmosphere" aria-hidden="true">
+        <div className="atmosphere-grid" />
+        <div className="atmosphere-glow glow-blue" />
+        <div className="atmosphere-glow glow-violet" />
+        <div className="atmosphere-arc" />
+      </div>
+      <aside className="sidebar">
+        <Brand compact />
+        <div className="sidebar-workspace"><span className="live-dot" /> LIVE WORKSPACE</div>
+        <div className="sidebar-label">YOUR SPACE</div>
+        <nav className="side-nav" aria-label="Workspace navigation">
+          {navigation.map(({ label, icon: Icon }) => (
+            <button
+              key={label}
+              className={'nav-item ' + (page === label ? 'active' : '')}
+              onClick={() => { setPage(label); setSelected(null); setResult(null); }}
+            >
+              <Icon size={17} strokeWidth={1.8} />
+              <span>{label}</span>
+              {label === 'Review queue' && pendingReviews.length > 0 && (
+                <span className="nav-count">{pendingReviews.length}</span>
+              )}
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-quote">
+          <div className="quote-mark">“</div>
+          <p>Good work grows when progress is visible.</p>
+          <span>PLIX PRINCIPLE 01</span>
+        </div>
+        <div className="sidebar-profile">
+          <div className="avatar">{initials(user.name)}</div>
+          <div className="profile-copy">
+            <b>{user.name}</b>
+            <span>{user.role === 'tl' ? 'TEAM LEAD' : 'INTERN'} <i>·</i> {user.department}</span>
+          </div>
+          <button className="logout-button" onClick={logout} aria-label="Sign out" title="Sign out">
+            <LogOut size={17} />
+          </button>
+        </div>
+        <div className="sidebar-brandline">INTERNTRACK AI <span>BY PLIX</span></div>
+      </aside>
+
+      <main className="main-area">
+        <header className="topbar">
+          <div className="breadcrumb"><span>INTERNTRACK AI</span><i>/</i>{user.role === 'tl' ? 'TEAM LEAD' : 'INTERN'}</div>
+          <div className="topbar-actions">
+            <span className="topbar-status"><span className="live-dot" /> Workspace active</span>
+            <span className="topbar-divider" />
+            <button className="refresh-button" onClick={() => void refresh()} disabled={refreshing} aria-label="Refresh workspace">
+              <RefreshCw size={16} className={refreshing ? 'spin' : ''} />
+            </button>
+            <div className="topbar-avatar">{initials(user.name)}</div>
+          </div>
+        </header>
+
+        <div className="page-heading">
+          <div>
+            <div className="eyebrow"><span className="eyebrow-line" /> {user.role === 'tl' ? 'TEAM LEAD CONSOLE' : 'INTERN CONSOLE'}</div>
+            <h1>{pageTitle}</h1>
+          </div>
+          <div className="heading-date"><CalendarDays size={15} /> Personal workspace <span>·</span> Live data</div>
+        </div>
+
+        {(error || success) && (
+          <div className={error ? 'toast toast-error' : 'toast toast-success'} role="status">
+            {error ? <X size={16} /> : <CheckCircle2 size={16} />}
+            <span>{error || success}</span>
+            <button onClick={() => { setError(''); setSuccess(''); }} aria-label="Dismiss notice"><X size={15} /></button>
+          </div>
+        )}
+
+        {page === 'Overview' && (
+          <Overview
+            user={user}
+            stats={stats}
+            tasks={tasks}
+            progress={completionRate}
+            pendingReviews={pendingReviews}
+            internNames={internNames}
+            onOpenTask={openTask}
+            onNavigate={setPage}
+          />
+        )}
+
+        {page === 'My tasks' && user.role === 'intern' && (
+          <section className="content-section">
+            <SectionHeading title="Your assignments" detail="Open a task to review the brief, submit work, and see evaluation feedback." />
+            <TaskList tasks={tasks} onOpen={openTask} />
+          </section>
+        )}
+
+        {page === 'Task workspace' && selected && (
+          <section className="content-section">
+            <button className="back-link" onClick={() => setPage(user.role === 'intern' ? 'My tasks' : 'Tasks & reviews')}>
+              <ArrowRight size={15} /> Back to {user.role === 'intern' ? 'my tasks' : 'tasks & reviews'}
+            </button>
+            <TaskDetail task={selected} internName={internNames.get(selected.intern_id)} />
+            {user.role === 'intern' && (
+              <div className="workspace-two-col">
+                <div className="surface-panel submission-panel">
+                  <div className="panel-kicker"><Code2 size={15} /> YOUR SUBMISSION</div>
+                  <h2>Share your work</h2>
+                  <p className="panel-intro">Add your implementation, a repository link, or supported source files.</p>
+                  <form onSubmit={submitTask} className="stack-form">
+                    <label htmlFor="submission-content">Work description or source code</label>
+                    <textarea
+                      id="submission-content"
+                      rows={8}
+                      value={submission}
+                      onChange={(event) => setSubmission(event.target.value)}
+                      placeholder="Explain your approach or paste your code…"
+                    />
+                    <label htmlFor="submission-github">GitHub repository <span>OPTIONAL</span></label>
+                    <input
+                      id="submission-github"
+                      value={github}
+                      onChange={(event) => setGithub(event.target.value)}
+                      placeholder="https://github.com/you/project"
+                    />
+                    <label htmlFor="submission-file">Source file <span>UP TO 10 MB</span></label>
+                    <input id="submission-file" type="file" onChange={(event) => setFile(event.target.files?.[0] || null)} />
+                    {file && <div className="selected-file"><FileCode2 size={15} /> {file.name}</div>}
+                    <div className="completion-control">
+                      <label htmlFor="completion">Self-reported completion <b>{completion}%</b></label>
+                      <input id="completion" type="range" min="0" max="100" value={completion} onChange={(event) => setCompletion(Number(event.target.value))} />
+                      <div className="range-labels"><span>STARTED</span><span>READY TO REVIEW</span></div>
+                    </div>
+                    <button className="primary action-button" disabled={busy}>
+                      <Upload size={16} /> {busy ? 'Submitting…' : 'Submit for evaluation'}
+                    </button>
+                  </form>
+                </div>
+                <div className="side-stack">
+                  {result ? <Evaluation result={result} /> : <EvaluationPlaceholder />}
+                  <SubmissionTimeline history={submissionHistory} />
+                </div>
+              </div>
+            )}
+            {user.role === 'tl' && (
+              <div className="workspace-two-col review-workspace">
+                <div className="side-stack">
+                  {result ? <Evaluation result={result} /> : <EmptyPanel title="No submission yet" detail="The intern has not submitted work for this task." />}
+                  <SubmissionEvidence result={result} />
+                  <SubmissionTimeline history={submissionHistory} />
+                </div>
+                <div className="surface-panel official-review">
+                  <div className="panel-kicker"><ShieldCheck size={15} /> TEAM LEAD REVIEW</div>
+                  <h2>Official assessment</h2>
+                  <p className="panel-intro">Your score and remarks are recorded independently from the AI evaluation.</p>
+                  {result ? (
+                    <form onSubmit={approve} className="stack-form">
+                      <label htmlFor="official-score">Official score <span>0–100</span></label>
+                      <input
+                        id="official-score"
+                        type="number"
+                        min="0"
+                        max="100"
+                        value={review.score}
+                        onChange={(event) => setReview({ ...review, score: event.target.value })}
+                        required
+                      />
+                      <label htmlFor="official-remarks">Feedback for the intern</label>
+                      <textarea
+                        id="official-remarks"
+                        rows={8}
+                        value={review.remarks}
+                        onChange={(event) => setReview({ ...review, remarks: event.target.value })}
+                        placeholder="Share specific feedback and next steps…"
+                        required
+                      />
+                      <button className="primary action-button" disabled={busy}>
+                        <CheckCircle2 size={16} /> {busy ? 'Saving review…' : 'Save official review'}
+                      </button>
+                    </form>
+                  ) : (
+                    <div className="review-wait"><Clock3 size={17} /> Review controls appear after a submission arrives.</div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {page === 'My interns' && user.role === 'tl' && (
+          <section className="content-section">
+            <SectionHeading title="Your interns" detail="People assigned to your team, with current work and review status." />
+            {interns.length ? (
+              <div className="intern-grid">
+                {interns.map((intern) => {
+                  const ownTasks = tasks.filter((task) => task.intern_id === intern.id);
+                  const ownReviews = reviewRows.filter((row) => row.task.intern_id === intern.id);
+                  const done = ownTasks.filter((task) => task.status === 'Completed').length;
+                  const awaiting = ownReviews.filter((row) => row.submission.status !== 'Approved' && row.submission.status !== 'Completed').length;
+                  return (
+                    <article className="intern-card surface-panel" key={intern.id}>
+                      <div className="intern-card-top">
+                        <div className="avatar avatar-large">{initials(intern.name)}</div>
+                        <span className="role-chip"><span className="live-dot" /> INTERN</span>
+                      </div>
+                      <h2>{intern.name}</h2>
+                      <p>{intern.email}</p>
+                      <div className="intern-progress"><div><span>Task progress</span><b>{done} / {ownTasks.length}</b></div><ProgressBar value={ownTasks.length ? (done / ownTasks.length) * 100 : 0} /></div>
+                      <div className="intern-card-foot">
+                        <span><FileText size={14} /> {ownTasks.length} tasks</span>
+                        <span className={awaiting ? 'review-count attention' : 'review-count'}><MessageSquareText size={14} /> {awaiting} to review</span>
+                      </div>
+                      <button className="card-link" onClick={() => setPage('Tasks & reviews')}>View assigned work <ArrowUpRight size={15} /></button>
+                    </article>
+                  );
+                })}
+              </div>
+            ) : (
+              <EmptyPanel title="No interns assigned" detail="Interns assigned to you will appear here." />
+            )}
+          </section>
+        )}
+
+        {page === 'Tasks & reviews' && user.role === 'tl' && (
+          <section className="content-section">
+            <div className="tasks-page-grid">
+              <div className="surface-panel task-create-panel">
+                <div className="panel-kicker"><Plus size={15} /> NEW ASSIGNMENT</div>
+                <h2>Create a task</h2>
+                <p className="panel-intro">Set a clear brief and acceptance criteria for one of your interns.</p>
+                <form onSubmit={createTask} className="stack-form">
+                  <label htmlFor="task-title">Task title</label>
+                  <input id="task-title" required value={taskForm.title} onChange={(event) => setTaskForm({ ...taskForm, title: event.target.value })} />
+                  <label htmlFor="task-description">Problem statement</label>
+                  <textarea id="task-description" required rows={4} value={taskForm.description} onChange={(event) => setTaskForm({ ...taskForm, description: event.target.value })} />
+                  <label htmlFor="task-intern">Assign to</label>
+                  <select id="task-intern" required value={taskForm.intern_id} onChange={(event) => setTaskForm({ ...taskForm, intern_id: event.target.value })}>
+                    <option value="">Choose an intern</option>
+                    {interns.map((intern) => <option key={intern.id} value={intern.id}>{intern.name}</option>)}
+                  </select>
+                  <label htmlFor="task-deadline">Due date <span>OPTIONAL</span></label>
+                  <input id="task-deadline" type="date" value={taskForm.deadline} onChange={(event) => setTaskForm({ ...taskForm, deadline: event.target.value })} />
+                  <label htmlFor="task-criteria">Acceptance criteria <span>ONE PER LINE</span></label>
+                  <textarea id="task-criteria" rows={4} value={taskForm.criteria} onChange={(event) => setTaskForm({ ...taskForm, criteria: event.target.value })} placeholder={'Input is validated\nEdge cases are handled\nREADME explains setup'} />
+                  <button className="primary action-button" disabled={busy || !interns.length}><Plus size={16} /> {busy ? 'Assigning…' : 'Create and assign'}</button>
+                  {!interns.length && <p className="form-note">A Team Lead can assign work to interns in their team.</p>}
+                </form>
+              </div>
+              <div className="task-list-column">
+                <SectionHeading title="Team tasks" detail={tasks.length + ' assignments'} />
+                <TaskList tasks={tasks} onOpen={openTask} internNames={internNames} reviewRows={reviewRows} />
+              </div>
+            </div>
+          </section>
+        )}
+
+        {page === 'Review queue' && user.role === 'tl' && (
+          <section className="content-section">
+            <SectionHeading title="Submissions to review" detail="Review AI evidence, inspect submitted work, and enter your official assessment." />
+            {pendingReviews.length ? (
+              <div className="review-list">
+                {pendingReviews.map(({ task, submission: item }) => (
+                  <button className="review-row" key={item.id} onClick={() => void openTask(task)}>
+                    <div className="review-row-score">{item.accuracy_score == null ? '—' : Math.round(item.accuracy_score)}<small>AI</small></div>
+                    <div className="review-row-copy">
+                      <b>{task.title}</b>
+                      <span>{internNames.get(task.intern_id) || 'Assigned intern'} <i>·</i> Attempt #{item.attempt} <i>·</i> {relativeDate(item.created_at)}</span>
+                    </div>
+                    <span className="status-chip pending">Awaiting review</span>
+                    <ChevronRight size={17} />
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <EmptyPanel title="You’re all caught up" detail="New submissions from your interns will appear here for review." />
+            )}
+          </section>
+        )}
+
+        {page === 'Weekly report' && user.role === 'intern' && (
+          <section className="content-section">
+            <div className="surface-panel report-panel">
+              <div className="panel-kicker"><CalendarDays size={15} /> WEEKLY CHECK-IN</div>
+              <h2>Capture your progress</h2>
+              <p className="panel-intro">Share a concise update with your Team Lead. This report is saved to your workspace.</p>
+              <form onSubmit={sendReport} className="stack-form report-form">
+                <label htmlFor="report-week">Reporting week</label>
+                <input id="report-week" value={report.week} onChange={(event) => setReport({ ...report, week: event.target.value })} required />
+                <label htmlFor="report-accomplished">What did you accomplish?</label>
+                <textarea id="report-accomplished" required rows={4} value={report.accomplished} onChange={(event) => setReport({ ...report, accomplished: event.target.value })} />
+                <label htmlFor="report-learned">What did you learn?</label>
+                <textarea id="report-learned" required rows={3} value={report.learned} onChange={(event) => setReport({ ...report, learned: event.target.value })} />
+                <label htmlFor="report-blockers">Challenges or blockers <span>OPTIONAL</span></label>
+                <textarea id="report-blockers" rows={3} value={report.blockers} onChange={(event) => setReport({ ...report, blockers: event.target.value })} />
+                <label htmlFor="report-goals">Goals for next week <span>OPTIONAL</span></label>
+                <textarea id="report-goals" rows={3} value={report.next_goals} onChange={(event) => setReport({ ...report, next_goals: event.target.value })} />
+                <button className="primary action-button" disabled={busy}>{busy ? 'Submitting…' : 'Submit weekly report'} <ArrowRight size={16} /></button>
+              </form>
+            </div>
+          </section>
+        )}
+
+        {page === 'Learning activities' && user.role === 'intern' && (
+          <section className="content-section">
+            <div className="surface-panel learning-panel">
+              <div className="panel-kicker"><BookOpen size={15} /> LEARNING JOURNAL</div>
+              <h2>Keep building your skills</h2>
+              <p className="panel-intro">Learning activity tracking is a separate part of the InternTrack roadmap. Your task assignments and weekly reports are available now.</p>
+              <div className="learning-note"><Sparkles size={17} /><div><b>Stay curious</b><span>Use your weekly check-in to record the tools, concepts, and practices you explored.</span></div></div>
+              <button className="secondary-button" onClick={() => setPage('Weekly report')}>Open weekly report <ArrowRight size={15} /></button>
+            </div>
+          </section>
+        )}
+      </main>
+    </div>
+  );
 }
-function Stat({icon,label,value}:any){return <div className="stat-card"><div className="stat-icon">{icon}</div><div><small>{label}</small><strong>{value}</strong></div></div>}
-function TaskList({tasks,onOpen}:any){return <div className="task-list">{tasks.length?tasks.map((t:any)=><button className="task-row" key={t.id} onClick={()=>onOpen(t)}><div className="task-icon"><FileText/></div><div className="task-info"><b>{t.title}</b><small>Due {t.deadline||'No deadline'} · {t.criteria.length} acceptance criteria</small></div><span className={'pill '+(t.status==='Completed'?'green':'blue')}>{t.status}</span><ChevronRight/></button>):<div className="empty">No tasks assigned yet.</div>}</div>}
-function Evaluation({result}:any){const f=result.feedback||{};return <div className="evaluation"><div className="eval-head"><div><span className="eyebrow light">AUTOMATED TASK EVALUATION</span><h2>Evaluation results</h2><p>Attempt #{result.attempt} · {result.provider==='claude'?'Claude AI evaluation':'Local demo evaluation'}</p></div><div className="score-circle"><strong>{Math.round(result.accuracy_score)}</strong><small>/100</small></div></div>{result.provider!=='claude'&&<div className="demo-warning">Demo evaluation mode: this score is based on text evidence and keyword matching, not semantic AI judgement or code execution. Configure ANTHROPIC_API_KEY for genuine AI rubric evaluation.</div>}<div className="eval-meta"><div><small>AI accuracy</small><b>{result.accuracy_score}/100</b></div><div><small>Automated checks</small><b>Not run in this prototype</b></div><div><small>Confidence</small><b>{result.confidence}</b></div></div><h4>Acceptance criteria results</h4>{(result.criteria_results||[]).map((c:any,i:number)=><div className="criterion" key={i}><span className={c.status==='met'?'check-ok':'check-no'}>{c.status==='met'?'✓':c.status==='partial'?'◐':'×'}</span><div><b>{c.criterion}</b><small>{c.reason}</small></div><strong>{c.score}%</strong></div>)}<div className="feedback-grid"><div><h4>Strengths</h4>{(f.strengths||[]).map((x:string)=><p>✓ {x}</p>)}</div><div><h4>Improve next</h4>{(f.improvements||[]).map((x:string)=><p>→ {x}</p>)}</div></div><p className="summary">{f.summary}</p><div className="pill blue">Status: {result.status}</div></div>}
+
+function ClipboardIcon({ size = 17, strokeWidth = 1.8 }: { size?: number; strokeWidth?: number }) {
+  return <FileText size={size} strokeWidth={strokeWidth} />;
+}
+
+function Brand({ compact = false }: { compact?: boolean }) {
+  return (
+    <div className={'brand ' + (compact ? 'brand-compact' : '')}>
+      <div className="brand-symbol"><span /><span /><span /></div>
+      <div className="brand-wordmark">
+        <b>InternTrack <span>AI</span></b>
+        <small>POWERED BY PLIX WEB SOLUTIONS</small>
+      </div>
+    </div>
+  );
+}
+
+function initials(name: string) {
+  return name.split(/\s+/).map((part) => part[0]).join('').slice(0, 2).toUpperCase();
+}
+
+function Overview({
+  user,
+  stats,
+  tasks,
+  progress,
+  pendingReviews,
+  internNames,
+  onOpenTask,
+  onNavigate,
+}: {
+  user: User;
+  stats: any;
+  tasks: Task[];
+  progress: number;
+  pendingReviews: ReviewRow[];
+  internNames: Map<number, string>;
+  onOpenTask: (task: Task) => void;
+  onNavigate: (page: string) => void;
+}) {
+  const isLead = user.role === 'tl';
+  const metricCards = isLead
+    ? [
+        { label: 'Assigned interns', value: internNames.size, icon: Users, note: 'In your team' },
+        { label: 'Team assignments', value: stats.tasks_total || 0, icon: FileText, note: 'Across your interns' },
+        { label: 'Awaiting review', value: pendingReviews.length, icon: MessageSquareText, note: 'Needs your attention' },
+        { label: 'Average AI score', value: stats.ai_scored_submissions ? (stats.average_ai_score || 0) + '%' : '—', icon: Sparkles, note: 'Scored submissions only' },
+      ]
+    : [
+        { label: 'Assigned tasks', value: stats.tasks_total || 0, icon: FileText, note: 'In your workspace' },
+        { label: 'Completed', value: stats.tasks_completed || 0, icon: CheckCircle2, note: 'Reviewed by your lead' },
+        { label: 'Pending', value: stats.tasks_pending || 0, icon: Clock3, note: 'In progress or review' },
+        { label: 'AI score average', value: stats.ai_scored_submissions ? (stats.average_ai_score || 0) + '%' : '—', icon: Sparkles, note: 'Scored submissions only' },
+      ];
+
+  return (
+    <section className="content-section">
+      <div className="welcome-panel">
+        <div className="welcome-copy">
+          <div className="eyebrow light-eyebrow"><span className="eyebrow-line" /> {isLead ? 'PEOPLE & PROGRESS' : 'YOUR GROWTH JOURNEY'}</div>
+          <h2>{isLead ? 'Lead with context,' : 'Make today'}<br /><span>{isLead ? 'support with purpose.' : 'count.'}</span></h2>
+          <p>{isLead ? 'A clear view of your team’s work, milestones, and reviews.' : 'A clear view of your work, what comes next, and how you’re progressing.'}</p>
+          <div className="welcome-meta"><span><span className="live-dot" /> Connected to your workspace</span><i>·</i><span>{tasks.length} live assignments</span></div>
+        </div>
+        <div className="welcome-art" aria-hidden="true">
+          <div className="welcome-grid" />
+          <div className="welcome-ring ring-large" />
+          <div className="welcome-ring ring-small" />
+          <div className="welcome-node"><Zap size={21} fill="currentColor" /></div>
+          <div className="welcome-orbit-dot dot-a" />
+          <div className="welcome-orbit-dot dot-b" />
+          <div className="welcome-art-label">PLIX <span>·</span> WORKSPACE</div>
+        </div>
+        <div className="welcome-corner">01 <span>—</span> 04</div>
+      </div>
+
+      <div className="metric-grid">
+        {metricCards.map(({ label, value, icon: Icon, note }, index) => (
+          <article className="metric-card" key={label}>
+            <div className={'metric-icon metric-icon-' + index}><Icon size={17} strokeWidth={1.8} /></div>
+            <div className="metric-label">{label}<span>{note}</span></div>
+            <strong>{value}</strong>
+          </article>
+        ))}
+      </div>
+
+      <div className="overview-grid">
+        <section className="surface-panel overview-tasks">
+          <div className="panel-heading-row">
+            <div><div className="panel-kicker"><Activity size={14} /> LIVE WORK</div><h2>{isLead ? 'Team assignments' : 'Your assignments'}</h2></div>
+            <button className="subtle-link" onClick={() => onNavigate(isLead ? 'Tasks & reviews' : 'My tasks')}>View all <ArrowRight size={15} /></button>
+          </div>
+          <div className="progress-summary">
+            <div className="progress-heading"><span>{isLead ? 'Team completion' : 'Your completion'}</span><b>{progress}%</b></div>
+            <ProgressBar value={progress} />
+          </div>
+          <TaskList tasks={tasks.slice(0, 4)} onOpen={onOpenTask} internNames={internNames} />
+        </section>
+
+        <section className="surface-panel focus-panel">
+          <div className="panel-kicker"><Target size={14} /> FOCUS POINT</div>
+          <h2>{isLead ? 'Reviews move work forward.' : 'Small steps add up.'}</h2>
+          <p>{isLead ? 'Review submissions with evidence, then add your official score and feedback.' : 'Open your next assignment, share what you’ve built, and use feedback to guide your next step.'}</p>
+          <div className="focus-stat">
+            <div className="focus-stat-icon">{isLead ? <MessageSquareText size={17} /> : <CheckCircle2 size={17} />}</div>
+            <div><b>{isLead ? pendingReviews.length + ' submissions to review' : progress + '% task completion'}</b><span>{isLead ? 'From interns assigned to you' : 'Based on completed assignments'}</span></div>
+            <ArrowUpRight size={16} />
+          </div>
+          <div className="focus-footer"><span>POWERED BY PLIX</span><span>INTERNTRACK AI <i>·</i> 01</span></div>
+        </section>
+      </div>
+
+      {isLead && pendingReviews.length > 0 && (
+        <section className="surface-panel overview-review">
+          <div className="panel-heading-row">
+            <div><div className="panel-kicker"><MessageSquareText size={14} /> TEAM LEAD ACTION</div><h2>Ready for your review</h2></div>
+            <button className="subtle-link" onClick={() => onNavigate('Review queue')}>Open queue <ArrowRight size={15} /></button>
+          </div>
+          {pendingReviews.slice(0, 3).map(({ task, submission: item }) => (
+            <button className="review-row compact-review" key={item.id} onClick={() => onOpenTask(task)}>
+              <div className="review-row-score">{item.accuracy_score == null ? '—' : Math.round(item.accuracy_score)}<small>AI</small></div>
+              <div className="review-row-copy"><b>{task.title}</b><span>{internNames.get(task.intern_id) || 'Assigned intern'} <i>·</i> Attempt #{item.attempt}</span></div>
+              <ChevronRight size={17} />
+            </button>
+          ))}
+        </section>
+      )}
+    </section>
+  );
+}
+
+function MetricCard({ icon, label, value, detail }: { icon: ReactNode; label: string; value: ReactNode; detail?: string }) {
+  return <article className="metric-card"><div className="metric-icon">{icon}</div><div className="metric-label">{label}<span>{detail}</span></div><strong>{value}</strong></article>;
+}
+
+function SectionHeading({ title, detail }: { title: string; detail: string }) {
+  return <div className="section-heading"><div><div className="eyebrow"><span className="eyebrow-line" /> WORKSPACE</div><h2>{title}</h2><p>{detail}</p></div></div>;
+}
+
+function TaskList({
+  tasks,
+  onOpen,
+  internNames,
+  reviewRows = [],
+}: {
+  tasks: Task[];
+  onOpen: (task: Task) => void;
+  internNames?: Map<number, string>;
+  reviewRows?: ReviewRow[];
+}) {
+  if (!tasks.length) {
+    return <div className="empty-state"><div className="empty-icon"><FileText size={18} /></div><b>No tasks yet</b><span>Assignments will appear here when they’re ready.</span></div>;
+  }
+  return (
+    <div className="task-list">
+      {tasks.map((task) => {
+        const taskRows = reviewRows.filter((row) => row.task.id === task.id);
+        const reviewCount = taskRows.filter((row) => row.submission.status !== 'Approved' && row.submission.status !== 'Completed').length;
+        return (
+          <button className="task-row" key={task.id} onClick={() => onOpen(task)}>
+            <div className="task-row-icon"><FileText size={17} /></div>
+            <div className="task-row-content">
+              <b>{task.title}</b>
+              <span>{internNames?.get(task.intern_id) ? internNames.get(task.intern_id) + ' · ' : ''}{task.deadline ? 'Due ' + formatDate(task.deadline) : 'No deadline'} · {task.criteria?.length || 0} criteria</span>
+            </div>
+            {reviewCount > 0 && <span className="status-chip pending">{reviewCount} to review</span>}
+            <span className={'status-chip ' + statusTone(task.status)}>{task.status}</span>
+            <ChevronRight size={16} className="task-chevron" />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+function TaskDetail({ task, internName }: { task: Task; internName?: string }) {
+  return (
+    <article className="surface-panel task-detail-panel">
+      <div className="task-detail-meta">
+        <span className="task-id">TASK / {String(task.id).padStart(3, '0')}</span>
+        <span className={'status-chip ' + statusTone(task.status)}>{task.status}</span>
+      </div>
+      <h2>{task.title}</h2>
+      {internName && <div className="assigned-to"><Users size={14} /> Assigned to {internName}</div>}
+      <p className="task-description">{task.description}</p>
+      <div className="task-detail-bottom">
+        <div><div className="panel-kicker"><Target size={14} /> ACCEPTANCE CRITERIA</div>
+          {task.criteria?.length ? <ul className="criteria-list">{task.criteria.map((criterion) => <li key={criterion}><span><CheckCircle2 size={14} /></span>{criterion}</li>)}</ul> : <p className="muted-copy">No criteria added to this task.</p>}
+        </div>
+        <div className="deadline-card"><CalendarDays size={16} /><span>DEADLINE</span><b>{task.deadline ? formatDate(task.deadline) : 'Not specified'}</b></div>
+      </div>
+    </article>
+  );
+}
+
+function Evaluation({ result }: { result: EvaluationResult }) {
+  const feedback = result.feedback || {};
+  return (
+    <section className="surface-panel evaluation-panel">
+      <div className="panel-kicker"><Sparkles size={14} /> AI EVALUATION</div>
+      <div className="evaluation-heading">
+        <div><h2>Evaluation evidence</h2><p>Attempt #{result.attempt} <i>·</i> {result.provider === 'claude' ? 'Claude review' : result.provider === 'unavailable' ? 'AI review unavailable' : 'Legacy local score'}{result.model_id ? ' · ' + result.model_id : ''}</p></div>
+        <div className="score-badge"><strong>{result.accuracy_score == null ? '—' : Math.round(result.accuracy_score)}</strong><span>{result.accuracy_score == null ? 'UNSCORED' : '/ 100'}</span></div>
+      </div>
+      {result.provider === 'unavailable' ? (
+        <div className="prototype-note"><Zap size={15} /><span>{feedback.evaluation_error || 'The submission was saved without an AI score. Automated code execution was not performed.'}</span></div>
+      ) : result.provider !== 'claude' ? (
+        <div className="prototype-note"><Zap size={15} /><span>This is a legacy local text-matching score, not a semantic AI review or code execution result.</span></div>
+      ) : null}
+      {result.provider === 'claude' && (
+        <div className="prototype-note"><Zap size={15} /><span>Automated code execution was not performed. Scores reflect Claude’s review of the submitted evidence only.</span></div>
+      )}
+      <div className="evaluation-stats">
+        <div><span>AI score</span><b>{result.accuracy_score == null ? 'Not scored' : Math.round(result.accuracy_score) + '%'}</b></div>
+        <div><span>Automated tests</span><b>Not run</b></div>
+        <div><span>Confidence</span><b className="capitalize">{result.confidence || 'Not provided'}</b></div>
+      </div>
+      <div className="evaluation-divider" />
+      <div className="criteria-heading"><h3>Criterion evidence</h3><span>{result.criteria_results?.length || 0} checks</span></div>
+      {result.criteria_results?.length ? (
+        <div className="evaluation-criteria">
+          {result.criteria_results.map((item, index) => (
+            <div className="evaluation-criterion" key={index}>
+              <span className={'criterion-mark ' + (item.status === 'met' ? 'met' : item.status === 'partial' ? 'partial' : 'missing')}>
+                {item.status === 'met' ? <CheckCircle2 size={15} /> : item.status === 'partial' ? <Clock3 size={15} /> : <X size={15} />}
+              </span>
+              <div><b>{item.criterion}</b><span>{item.evidence || item.reason || 'No evidence details returned.'}</span></div>
+              <strong>{item.score}%</strong>
+            </div>
+          ))}
+        </div>
+      ) : <p className="muted-copy">No criterion-level evidence was returned.</p>}
+      {(feedback.missing_requirements?.length || feedback.technical_issues?.length) ? (
+        <div className="evaluation-findings">
+          {!!feedback.missing_requirements?.length && <div><h3>Missing requirements</h3>{feedback.missing_requirements.map((item, index) => <p key={'missing-' + index}>− {item}</p>)}</div>}
+          {!!feedback.technical_issues?.length && <div><h3>Technical issues</h3>{feedback.technical_issues.map((item, index) => <p key={'issue-' + index}>! {item}</p>)}</div>}
+        </div>
+      ) : null}
+      <div className="feedback-columns">
+        <div><h3>What went well</h3>{(feedback.strengths || []).length ? feedback.strengths?.map((item, index) => <p key={index}>+ {item}</p>) : <p className="muted-copy">No strengths recorded.</p>}</div>
+        <div><h3>Next improvements</h3>{(feedback.improvements || []).length ? feedback.improvements?.map((item, index) => <p key={index}>→ {item}</p>) : <p className="muted-copy">No suggestions recorded.</p>}</div>
+      </div>
+      {feedback.summary && <div className="evaluation-summary">{feedback.summary}</div>}
+      <div className="evaluation-status"><span className={'status-chip ' + statusTone(result.status)}>{result.status}</span><span>Submitted {relativeDate(result.created_at)}</span></div>
+    </section>
+  );
+}
+
+function SubmissionEvidence({ result }: { result: EvaluationResult | null }) {
+  if (!result) return <EmptyPanel title="Submission content pending" detail="The intern’s submitted explanation or source code will appear here." />;
+  return (
+    <section className="surface-panel evidence-panel">
+      <div className="panel-kicker"><Code2 size={14} /> SUBMITTED WORK</div>
+      <h2>{result.file_name || 'Written submission'}</h2>
+      {result.content ? <pre>{result.content}</pre> : <p className="muted-copy">This submission has no readable text content.</p>}
+    </section>
+  );
+}
+
+function SubmissionTimeline({ history }: { history: EvaluationResult[] }) {
+  if (!history.length) return null;
+  return (
+    <section className="surface-panel timeline-panel">
+      <div className="panel-kicker"><Clock3 size={14} /> ATTEMPT HISTORY</div>
+      <div className="timeline-list">
+        {history.map((item) => (
+          <div className="timeline-item" key={item.id}>
+            <span className="timeline-dot" />
+            <div><b>Attempt #{item.attempt}</b><span>{relativeDate(item.created_at)} <i>·</i> {item.status}</span></div>
+            <strong>{item.accuracy_score == null ? '—' : Math.round(item.accuracy_score) + '%'}</strong>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function EvaluationPlaceholder() {
+  return (
+    <section className="surface-panel evaluation-placeholder">
+      <div className="placeholder-icon"><Sparkles size={19} /></div>
+      <h3>Evaluation will appear here</h3>
+      <p>When the intern submits their work, the criterion evidence and AI review will be available for you.</p>
+      <div className="placeholder-foot"><span>AI SCORE</span><span>AWAITING SUBMISSION</span></div>
+    </section>
+  );
+}
+
+function EmptyPanel({ title, detail }: { title: string; detail: string }) {
+  return <div className="surface-panel empty-panel"><div className="empty-icon"><FileText size={18} /></div><h3>{title}</h3><p>{detail}</p></div>;
+}
+
+function ProgressBar({ value }: { value: number }) {
+  return <div className="progress-track"><div className="progress-fill" style={{ width: Math.min(100, Math.max(0, value)) + '%' }} /></div>;
+}
+
+function formatDate(value: string) {
+  const date = new Date(value + (value.length === 10 ? 'T12:00:00' : ''));
+  return Number.isNaN(date.getTime())
+    ? value
+    : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
+}
+
+function relativeDate(value: string) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  const days = Math.max(0, Math.floor((Date.now() - date.getTime()) / 86400000));
+  if (days === 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return days + ' days ago';
+  return formatDate(value.slice(0, 10));
+}
+
+function statusTone(status: string) {
+  const normalized = (status || '').toLowerCase();
+  if (normalized === 'completed' || normalized === 'approved') return 'complete';
+  if (normalized.includes('review') || normalized === 'submitted') return 'pending';
+  return 'active';
+}
