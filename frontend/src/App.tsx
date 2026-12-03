@@ -78,11 +78,27 @@ type EvaluationResult = {
   status: string;
   tl_score?: number | null;
   tl_remarks?: string;
+  official_review?: { decision?: string; ratings?: Record<string, number>; criterion_notes?: Record<string, string>; acceptance_checks?: string[] };
   created_at: string;
   content?: string;
   file_name?: string;
 };
 type ReviewRow = { task: Task; submission: EvaluationResult };
+const REVIEW_RUBRIC = [
+  { id: 'correctness', label: 'Correctness', weight: 30, detail: 'Meets the task brief and acceptance criteria.' },
+  { id: 'code_quality', label: 'Code quality', weight: 25, detail: 'Readable structure, maintainability, and sound practices.' },
+  { id: 'timeliness', label: 'Timeliness', weight: 15, detail: 'Submitted against the assigned due date.' },
+  { id: 'communication', label: 'Communication', weight: 15, detail: 'Clear explanation, updates, and handoff context.' },
+  { id: 'learning_initiative', label: 'Learning and initiative', weight: 15, detail: 'Shows learning, initiative, and use of feedback.' },
+] as const;
+type ReviewRubricId = typeof REVIEW_RUBRIC[number]['id'];
+type ReviewState = {
+  ratings: Partial<Record<ReviewRubricId, number>>;
+  notes: Partial<Record<ReviewRubricId, string>>;
+  acceptanceChecks: string[];
+  remarks: string;
+};
+const emptyReview = (): ReviewState => ({ ratings: {}, notes: {}, acceptanceChecks: [], remarks: '' });
 
 const errorMessage = (error: any, fallback: string) => {
   if (!error?.response && (error?.code === 'ERR_NETWORK' || error?.message === 'Network Error')) {
@@ -124,7 +140,8 @@ export default function App() {
     deadline: '',
     criteria: '',
   });
-  const [review, setReview] = useState({ score: '', remarks: '' });
+  const [review, setReview] = useState<ReviewState>(emptyReview);
+  const [openCriterionNotes, setOpenCriterionNotes] = useState<ReviewRubricId[]>([]);
   const [report, setReport] = useState({
     week: 'Week 1',
     accomplished: '',
@@ -299,12 +316,17 @@ export default function App() {
       const latest = history[history.length - 1] || null;
       setResult(latest);
       if (latest) {
+        const savedReview = latest.official_review || {};
         setReview({
-          score: latest.tl_score == null ? '' : String(latest.tl_score),
+          ratings: (savedReview.ratings || {}) as ReviewState['ratings'],
+          notes: (savedReview.criterion_notes || {}) as ReviewState['notes'],
+          acceptanceChecks: savedReview.acceptance_checks || [],
           remarks: latest.tl_remarks || '',
         });
+        setOpenCriterionNotes(Object.keys(savedReview.criterion_notes || {}) as ReviewRubricId[]);
       } else {
-        setReview({ score: '', remarks: '' });
+        setReview(emptyReview());
+        setOpenCriterionNotes([]);
       }
     } catch (requestError: any) {
       setError(errorMessage(requestError, 'Could not load submissions for this task.'));
@@ -395,8 +417,7 @@ export default function App() {
     }
   }
 
-  async function approve(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
+  async function saveOfficialReview(decision: 'approve' | 'send_back') {
     if (!result) return;
     setBusy(true);
     setError('');
@@ -404,10 +425,10 @@ export default function App() {
     try {
       await axios.post(
         API + '/submissions/' + result.id + '/review',
-        { score: Number(review.score), remarks: review.remarks },
+        { ratings: review.ratings, criterion_notes: review.notes, acceptance_checks: review.acceptanceChecks, remarks: review.remarks, decision },
         { headers },
       );
-      setSuccess('Official Team Lead score and remarks saved.');
+      setSuccess(decision === 'approve' ? 'Official rubric score saved and task approved.' : 'Feedback sent back to the intern for revision.');
       await refresh();
       if (selected) await openTask(selected);
     } catch (requestError: any) {
@@ -567,7 +588,15 @@ export default function App() {
   const pendingReviews = reviewRows.filter(
     ({ submission: item }) => item.status !== 'Approved' && item.status !== 'Completed',
   );
-  const pageTitle = page === 'Overview' ? 'Overview' : page;
+  const completeRubric = REVIEW_RUBRIC.every(({ id }) => review.ratings[id] != null);
+  const calculatedReviewScore = completeRubric
+    ? Math.round(REVIEW_RUBRIC.reduce((total, item) => total + ((review.ratings[item.id] || 0) / 5) * item.weight, 0))
+    : null;
+  const checkedAcceptanceCriteria = review.acceptanceChecks.length;
+  const selectedInternReports = selected ? weeklyReports.filter((item) => item.intern_id === selected.intern_id).slice(0, 3) : [];
+  const submissionRepo = result?.content?.match(/GitHub repository:\s*(https?:\/\/[^\s]+)/i)?.[1];
+  const daysLate = selected && result ? taskDaysLate(selected.deadline, result.created_at) : 0;
+  const pageTitle = page === 'Overview' ? 'Overview' : page === 'Task workspace' && user.role === 'tl' && selected ? selected.title : page;
 
   return (
     <div className="app-shell" ref={sceneRef} onPointerMove={moveScene} onPointerLeave={resetScene}>
@@ -668,7 +697,7 @@ export default function App() {
             <button className="back-link" onClick={() => setPage(user.role === 'intern' ? 'My tasks' : 'Tasks & reviews')}>
               <ArrowRight size={15} /> Back to {user.role === 'intern' ? 'my tasks' : 'tasks & reviews'}
             </button>
-            <TaskDetail task={selected} internName={internNames.get(selected.intern_id)} />
+            {user.role === 'intern' && <TaskDetail task={selected} internName={internNames.get(selected.intern_id)} />}
             {user.role === 'intern' && (
               <div className="workspace-two-col">
                 <div className="surface-panel submission-panel">
@@ -699,6 +728,7 @@ export default function App() {
                       <input id="completion" type="range" min="0" max="100" value={completion} onChange={(event) => setCompletion(Number(event.target.value))} />
                       <div className="range-labels"><span>STARTED</span><span>READY TO REVIEW</span></div>
                     </div>
+                    <div className="prototype-note submission-ai-notice"><Zap size={15} /><span>Only task details and submitted work go to Google Gemini for advisory feedback. Weekly reports and Team Lead reviews stay in InternTrack. Google may use free-tier prompts and responses to improve its products. Your Team Lead gives the official score; do not include passwords or API keys.</span></div>
                     <button className="primary action-button" disabled={busy}>
                       <Upload size={16} /> {busy ? 'Submitting…' : 'Submit for evaluation'}
                     </button>
@@ -711,46 +741,67 @@ export default function App() {
               </div>
             )}
             {user.role === 'tl' && (
-              <div className="workspace-two-col review-workspace">
-                <div className="side-stack">
-                  {result ? <Evaluation result={result} /> : <EmptyPanel title="No submission yet" detail="The intern has not submitted work for this task." />}
-                  <SubmissionEvidence result={result} />
-                  <SubmissionTimeline history={submissionHistory} />
+              <>
+                <div className="tl-review-title">
+                  <div className="review-route-label">REVIEW QUEUE <span>/</span> REVIEW</div>
+                  <div className="tl-review-meta"><span className={'status-chip ' + statusTone(selected.status)}>{selected.status}</span><span>{internNames.get(selected.intern_id) || 'Assigned intern'}</span><span>{selected.deadline ? 'Due ' + formatDate(selected.deadline) : 'No due date'}</span></div>
                 </div>
-                <div className="surface-panel official-review">
-                  <div className="panel-kicker"><ShieldCheck size={15} /> TEAM LEAD REVIEW</div>
-                  <h2>Official assessment</h2>
-                  <p className="panel-intro">Your score and remarks are recorded independently from the AI evaluation.</p>
-                  {result ? (
-                    <form onSubmit={approve} className="stack-form">
-                      <label htmlFor="official-score">Official score <span>0–100</span></label>
-                      <input
-                        id="official-score"
-                        type="number"
-                        min="0"
-                        max="100"
-                        value={review.score}
-                        onChange={(event) => setReview({ ...review, score: event.target.value })}
-                        required
-                      />
-                      <label htmlFor="official-remarks">Feedback for the intern</label>
-                      <textarea
-                        id="official-remarks"
-                        rows={8}
-                        value={review.remarks}
-                        onChange={(event) => setReview({ ...review, remarks: event.target.value })}
-                        placeholder="Share specific feedback and next steps…"
-                        required
-                      />
-                      <button className="primary action-button" disabled={busy}>
-                        <CheckCircle2 size={16} /> {busy ? 'Saving review…' : 'Save official review'}
-                      </button>
-                    </form>
-                  ) : (
-                    <div className="review-wait"><Clock3 size={17} /> Review controls appear after a submission arrives.</div>
-                  )}
+                <div className="workspace-two-col review-workspace">
+                  <div className="review-main-column">
+                    <section className="surface-panel submission-summary-panel">
+                      <div className="review-panel-heading"><h2>Submission</h2>{result && <span>Attempt #{result.attempt}</span>}</div>
+                      {result ? (
+                        <>
+                          <div className="submission-author-row">
+                            <div className="avatar avatar-large">{initials(internNames.get(selected.intern_id) || 'IN')}</div>
+                            <div><b>{internNames.get(selected.intern_id) || 'Assigned intern'}</b><span>{users.find((person) => person.id === selected.intern_id)?.department || 'Intern'}</span></div>
+                            <div className="submission-facts"><span><Clock3 size={13} /> Submitted {formatDateTime(result.created_at)}</span><span className={daysLate > 0 ? 'late-note' : ''}>{daysLate > 0 ? `${daysLate} day${daysLate === 1 ? '' : 's'} after due date` : selected.deadline ? 'Submitted by due date' : 'No due date set'}</span><span>{result.completion_pct}% self-reported task completion</span></div>
+                          </div>
+                          <div className="submission-links"><b>Links and files</b>{submissionRepo ? <a href={submissionRepo} target="_blank" rel="noreferrer">Open submitted repository <ArrowUpRight size={13} /></a> : <span>No repository link attached.</span>}{result.file_name && <span className="submitted-file"><FileCode2 size={13} /> {result.file_name}</span>}</div>
+                        </>
+                      ) : <div className="review-no-submission">The intern has not submitted work for this task yet.</div>}
+                    </section>
+                    {result && <SubmissionEvidence result={result} />}
+                    <section className="surface-panel acceptance-check-panel">
+                      <div className="review-panel-heading"><div><h2>Check against acceptance criteria</h2><span>{checkedAcceptanceCriteria} of {selected.criteria?.length || 0} verified — tick as you verify</span></div></div>
+                      {selected.criteria?.length ? <div className="review-acceptance-list">{selected.criteria.map((criterion) => <label key={criterion} className="review-acceptance-item"><input type="checkbox" checked={review.acceptanceChecks.includes(criterion)} onChange={(event) => setReview({ ...review, acceptanceChecks: event.target.checked ? [...review.acceptanceChecks, criterion] : review.acceptanceChecks.filter((item) => item !== criterion) })} /><span>{criterion}</span></label>)}</div> : <p className="muted-copy">No acceptance criteria were added to this task.</p>}
+                    </section>
+                    <section className="surface-panel intern-history-panel">
+                      <div className="review-panel-heading"><h2>Intern’s notes &amp; history</h2></div>
+                      {selectedInternReports.length ? <div className="intern-note-list">{selectedInternReports.map((item) => <article key={item.id}><div><b>{item.week}</b><span>{formatDate(item.created_at.slice(0, 10))}</span></div><p><strong>Accomplished</strong>{item.accomplished}</p><p><strong>Learned</strong>{item.learned}</p>{item.blockers && <p><strong>Blockers</strong>{item.blockers}</p>}</article>)}</div> : <div className="review-no-submission">No weekly notes have been submitted for this intern yet.</div>}
+                      <SubmissionTimeline history={submissionHistory} />
+                    </section>
+                    {result?.provider === 'unavailable' && <div className="ai-config-guidance" role="status"><Zap size={16} /><div><b>Gemini evaluation unavailable</b><span>{result.feedback?.evaluation_error || 'The Gemini API key is not configured on the server.'}</span><small>Add <code>GEMINI_API_KEY</code> to <code>backend/.env</code>, restart the backend, then ask the intern to resubmit. The key stays on the server.</small></div></div>}
+                    {result && <details className="ai-evidence-details"><summary><span><Sparkles size={15} /> AI evaluation evidence</span><b>{result.accuracy_score == null ? 'Unscored' : `${Math.round(result.accuracy_score)} / 100`}</b></summary><Evaluation result={result} /></details>}
+                    {!result && <EmptyPanel title="AI evaluation will appear after submission" detail="The intern’s submission and evaluation evidence will be shown here." />}
+                  </div>
+                  <div className="surface-panel official-review">
+                    <div className="panel-kicker"><ShieldCheck size={15} /> OFFICIAL TEAM LEAD SCORE</div>
+                    <h2>Score</h2>
+                    <p className="panel-intro">Rate each criterion from 1–5 against the internship rubric. Your official score is separate from Gemini’s advisory score.</p>
+                    {result ? (
+                      <form className="rubric-form" onSubmit={(event) => { event.preventDefault(); void saveOfficialReview('approve'); }}>
+                        {REVIEW_RUBRIC.map((criterion) => (
+                          <div className="rubric-criterion" key={criterion.id}>
+                            <div className="rubric-criterion-title"><b>{criterion.label} <span>· {criterion.weight}%</span></b><small>{criterion.detail}</small></div>
+                            <div className="rubric-ratings" role="group" aria-label={`${criterion.label}, rate from 1 to 5`}>
+                              {[1, 2, 3, 4, 5].map((rating) => <button type="button" key={rating} aria-pressed={review.ratings[criterion.id] === rating} className={review.ratings[criterion.id] === rating ? 'selected' : ''} onClick={() => setReview({ ...review, ratings: { ...review.ratings, [criterion.id]: rating } })}>{rating}</button>)}
+                              <button type="button" className="rubric-note-toggle" onClick={() => setOpenCriterionNotes((open) => open.includes(criterion.id) ? open.filter((item) => item !== criterion.id) : [...open, criterion.id])}>{openCriterionNotes.includes(criterion.id) ? '− Note' : '+ Note'}</button>
+                            </div>
+                            {criterion.id === 'timeliness' && selected.deadline && <small className={daysLate > 0 ? 'late-note' : 'rubric-hint'}>{daysLate > 0 ? `Submitted ${daysLate} day${daysLate === 1 ? '' : 's'} late` : 'Submitted by the task deadline'}</small>}
+                            {openCriterionNotes.includes(criterion.id) && <textarea aria-label={`${criterion.label} note`} rows={2} value={review.notes[criterion.id] || ''} onChange={(event) => setReview({ ...review, notes: { ...review.notes, [criterion.id]: event.target.value } })} placeholder={`Evidence or feedback for ${criterion.label.toLowerCase()}…`} />}
+                          </div>
+                        ))}
+                        <label className="overall-comment-label" htmlFor="official-remarks">Overall comment</label>
+                        <textarea id="official-remarks" rows={4} minLength={3} value={review.remarks} onChange={(event) => setReview({ ...review, remarks: event.target.value })} placeholder="What went well, what to improve, and the next step…" required />
+                        <div className="rubric-total"><span>Task score</span><b>{calculatedReviewScore == null ? '—' : `${calculatedReviewScore}%`}</b><small>{completeRubric ? 'Weighted from the five ratings above.' : 'Rate all five criteria to calculate the official score.'}</small></div>
+                        {result.tl_score != null && <div className="saved-official-score">Previously saved official score: <b>{Math.round(result.tl_score)}%</b></div>}
+                        <div className="review-actions"><button type="button" className="send-back-button" disabled={busy || review.remarks.trim().length < 3} onClick={() => void saveOfficialReview('send_back')}><RefreshCw size={14} /> Send back</button><button type="submit" className="primary action-button" disabled={busy || !completeRubric || review.remarks.trim().length < 3}><CheckCircle2 size={15} /> {busy ? 'Saving…' : 'Approve & score'}</button></div>
+                      </form>
+                    ) : <div className="review-wait"><Clock3 size={17} /> Scoring controls appear after an intern submission arrives.</div>}
+                  </div>
                 </div>
-              </div>
+              </>
             )}
           </section>
         )}
@@ -899,7 +950,7 @@ export default function App() {
             </div>
             <section className="surface-panel case-sheet-section">
               <SectionHeading title="Submission and review record" detail="AI scores are advisory; official Team Lead scores remain separate." />
-              {caseSheet.submissions.length ? <div className="case-table-wrap"><table className="case-table"><thead><tr><th>Task / attempt</th><th>Submitted</th><th>Completion</th><th>AI score</th><th>TL score</th><th>TL feedback</th></tr></thead><tbody>{caseSheet.submissions.map((item: any) => <tr key={item.id}><td><b>{item.task_title}</b><span>Attempt #{item.attempt}</span></td><td>{item.created_at ? formatDate(item.created_at.slice(0, 10)) : '—'}</td><td>{item.completion_pct}%</td><td>{item.ai_score == null ? '—' : `${Math.round(item.ai_score)}%`}</td><td>{item.team_lead_score == null ? 'Pending' : `${Math.round(item.team_lead_score)}%`}</td><td>{item.feedback || '—'}</td></tr>)}</tbody></table></div> : <p className="muted-copy">Submissions and reviews will appear here as tasks are completed.</p>}
+              {caseSheet.submissions.length ? <div className="case-table-wrap"><table className="case-table"><thead><tr><th>Task / attempt</th><th>Submitted</th><th>Completion</th><th>AI score</th><th>TL score</th><th>TL feedback and rubric</th></tr></thead><tbody>{caseSheet.submissions.map((item: any) => <tr key={item.id}><td><b>{item.task_title}</b><span>Attempt #{item.attempt}</span></td><td>{item.created_at ? formatDate(item.created_at.slice(0, 10)) : '—'}</td><td>{item.completion_pct}%</td><td>{item.ai_score == null ? '—' : `${Math.round(item.ai_score)}%`}</td><td>{item.team_lead_score == null ? 'Pending' : `${Math.round(item.team_lead_score)}%`}</td><td>{item.feedback || '—'}<div className="case-rubric-results">{REVIEW_RUBRIC.filter((criterion) => item.official_review?.ratings?.[criterion.id] != null).map((criterion) => <span key={criterion.id}>{criterion.label}: {item.official_review.ratings[criterion.id]}/5{item.official_review.criterion_notes?.[criterion.id] ? ` · ${item.official_review.criterion_notes[criterion.id]}` : ''}</span>)}</div></td></tr>)}</tbody></table></div> : <p className="muted-copy">Submissions and reviews will appear here as tasks are completed.</p>}
             </section>
             <div className="case-sheet-columns">
               <section className="surface-panel case-sheet-section">
@@ -1160,16 +1211,16 @@ function Evaluation({ result }: { result: EvaluationResult }) {
     <section className="surface-panel evaluation-panel">
       <div className="panel-kicker"><Sparkles size={14} /> AI EVALUATION</div>
       <div className="evaluation-heading">
-        <div><h2>Evaluation evidence</h2><p>Attempt #{result.attempt} <i>·</i> {result.provider === 'claude' ? 'Claude review' : result.provider === 'unavailable' ? 'AI review unavailable' : 'Legacy local score'}{result.model_id ? ' · ' + result.model_id : ''}</p></div>
+        <div><h2>Evaluation evidence</h2><p>Attempt #{result.attempt} <i>·</i> {result.provider === 'gemini' ? 'Gemini review' : result.provider === 'claude' ? 'Claude review' : result.provider === 'unavailable' ? 'AI review unavailable' : 'Legacy local score'}{result.model_id ? ' · ' + result.model_id : ''}</p></div>
         <div className="score-badge"><strong>{result.accuracy_score == null ? '—' : Math.round(result.accuracy_score)}</strong><span>{result.accuracy_score == null ? 'UNSCORED' : '/ 100'}</span></div>
       </div>
       {result.provider === 'unavailable' ? (
         <div className="prototype-note"><Zap size={15} /><span>{feedback.evaluation_error || 'The submission was saved without an AI score. Automated code execution was not performed.'}</span></div>
-      ) : result.provider !== 'claude' ? (
+      ) : result.provider !== 'gemini' && result.provider !== 'claude' ? (
         <div className="prototype-note"><Zap size={15} /><span>This is a legacy local text-matching score, not a semantic AI review or code execution result.</span></div>
       ) : null}
-      {result.provider === 'claude' && (
-        <div className="prototype-note"><Zap size={15} /><span>Automated code execution was not performed. Scores reflect Claude’s review of the submitted evidence only.</span></div>
+      {(result.provider === 'gemini' || result.provider === 'claude') && (
+        <div className="prototype-note"><Zap size={15} /><span>Automated code execution was not performed. Scores reflect {result.provider === 'gemini' ? 'Gemini’s' : 'Claude’s'} review of the submitted evidence only.</span></div>
       )}
       <div className="evaluation-stats">
         <div><span>AI score</span><b>{result.accuracy_score == null ? 'Not scored' : Math.round(result.accuracy_score) + '%'}</b></div>
@@ -1260,6 +1311,19 @@ function formatDate(value: string) {
   return Number.isNaN(date.getTime())
     ? value
     : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
+}
+
+function formatDateTime(value: string) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }).format(date);
+}
+
+function taskDaysLate(deadline: string, submittedAt: string) {
+  if (!deadline || !submittedAt) return 0;
+  const due = new Date(deadline.slice(0, 10) + 'T23:59:59').getTime();
+  const submitted = new Date(submittedAt).getTime();
+  if (Number.isNaN(due) || Number.isNaN(submitted) || submitted <= due) return 0;
+  return Math.ceil((submitted - due) / 86400000);
 }
 
 function relativeDate(value: string) {
