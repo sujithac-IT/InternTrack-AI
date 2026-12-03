@@ -64,6 +64,7 @@ class Submission(Base):
     status = Column(String(30), default="Evaluated")
     tl_score = Column(Float, nullable=True)
     tl_remarks = Column(Text, default="")
+    tl_review = Column(Text, default="{}")
     created_at = Column(DateTime, default=datetime.utcnow)
 
 class WeeklyReport(Base):
@@ -81,7 +82,10 @@ Base.metadata.create_all(engine)
 if "users" in inspect(engine).get_table_names() and "internship_start" not in {column["name"] for column in inspect(engine).get_columns("users")}:
     with engine.begin() as connection:
         connection.execute(text("ALTER TABLE users ADD COLUMN internship_start DATETIME"))
-app = FastAPI(title="InternTrack AI API", version="1.1.0")
+if "submissions" in inspect(engine).get_table_names() and "tl_review" not in {column["name"] for column in inspect(engine).get_columns("submissions")}:
+    with engine.begin() as connection:
+        connection.execute(text("ALTER TABLE submissions ADD COLUMN tl_review TEXT DEFAULT '{}'"))
+app = FastAPI(title="InternTrack AI API", version="1.2.0")
 app.add_middleware(CORSMiddleware, allow_origins=ALLOWED_ORIGINS, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 
 def db_dep():
@@ -119,8 +123,20 @@ class TaskCreate(BaseModel):
     deadline: str = ""
     criteria: list[str] = []
 class ReviewBody(BaseModel):
-    score: float
-    remarks: str
+    score: Optional[float] = None
+    remarks: str = Field(min_length=3, max_length=4000)
+    ratings: dict[str, int] = Field(default_factory=dict)
+    criterion_notes: dict[str, str] = Field(default_factory=dict)
+    acceptance_checks: list[str] = Field(default_factory=list)
+    decision: Literal["approve", "send_back"] = "approve"
+
+OFFICIAL_RUBRIC_WEIGHTS = {
+    "correctness": 30,
+    "code_quality": 25,
+    "timeliness": 15,
+    "communication": 15,
+    "learning_initiative": 15,
+}
 class ReportBody(BaseModel):
     week: str
     accomplished: str
@@ -224,9 +240,9 @@ def evaluate_submission(task, content, file_name):
         return None,"low",{
             "accuracy_score":None,"criteria_results":[],"missing_requirements":[],
             "technical_issues":[],"strengths":[],
-            "improvements":["Configure ANTHROPIC_API_KEY and retry the evaluation."],
-            "summary":"The submission was saved without an AI score because Claude is not configured.",
-            "evaluation_error":"Claude API key is not configured.",
+            "improvements":["Add ANTHROPIC_API_KEY to backend/.env, restart the backend, and resubmit this task to request an AI review."],
+            "summary":"The submission was saved. Claude scoring is waiting for the server API key.",
+            "evaluation_error":"Claude API key is not configured on the server. Add it to backend/.env and restart the API.",
         },"unavailable",model_id
 
     try:
@@ -255,13 +271,21 @@ Return one result for every acceptance criterion, in the same order. Base scores
             raise ValueError("Evaluation criteria do not match the task rubric")
         data=evaluation.model_dump()
         return evaluation.accuracy_score,evaluation.confidence,data,"claude",model_id
-    except Exception:
+    except Exception as error:
+        if error.__class__.__name__ == "AuthenticationError":
+            safe_error="Anthropic rejected the configured API key. Check its value in backend/.env, restart the API, then resubmit."
+        elif error.__class__.__name__ == "RateLimitError":
+            safe_error="Anthropic rate limit reached. The submission is saved; retry the evaluation later."
+        elif error.__class__.__name__ == "APIConnectionError":
+            safe_error="Could not connect to Anthropic. The submission is saved; check the backend network and retry."
+        else:
+            safe_error="Claude evaluation failed or returned invalid JSON. The submission is saved without an AI score."
         return None,"low",{
             "accuracy_score":None,"criteria_results":[],"missing_requirements":[],
             "technical_issues":[],"strengths":[],
-            "improvements":["Retry the evaluation after checking the Claude API key, model, and response format."],
-            "summary":"The submission was saved without an AI score because Claude evaluation did not complete.",
-            "evaluation_error":"Claude evaluation failed or returned invalid JSON.",
+            "improvements":[safe_error],
+            "summary":"The submission was saved, but Claude evaluation did not complete.",
+            "evaluation_error":safe_error,
         },"unavailable",model_id
 
 @app.post("/api/tasks/{task_id}/submit")
@@ -291,7 +315,7 @@ async def submit(task_id:int, content:str=Form(""), completion_pct:int=Form(100)
 
 def submission_dict(s, data=None, provider=None):
     fb=json.loads(s.feedback or "{}")
-    return {"id":s.id,"task_id":s.task_id,"attempt":s.attempt,"completion_pct":s.completion_pct,"accuracy_score":s.accuracy_score,"ai_score":s.ai_score,"automated_score":s.automated_score,"confidence":s.confidence,"criteria_results":json.loads(s.criteria_results or "[]"),"feedback":fb,"provider":provider or fb.get("provider","demo"),"model_id":fb.get("model_id"),"status":s.status,"tl_score":s.tl_score,"tl_remarks":s.tl_remarks,"content":s.content,"file_name":s.file_name,"created_at":s.created_at.isoformat()}
+    return {"id":s.id,"task_id":s.task_id,"attempt":s.attempt,"completion_pct":s.completion_pct,"accuracy_score":s.accuracy_score,"ai_score":s.ai_score,"automated_score":s.automated_score,"confidence":s.confidence,"criteria_results":json.loads(s.criteria_results or "[]"),"feedback":fb,"provider":provider or fb.get("provider","demo"),"model_id":fb.get("model_id"),"status":s.status,"tl_score":s.tl_score,"tl_remarks":s.tl_remarks,"official_review":json.loads(getattr(s,"tl_review",None) or "{}"),"content":s.content,"file_name":s.file_name,"created_at":s.created_at.isoformat()}
 
 @app.get("/api/submissions")
 def team_submissions(user=Depends(require("tl")),db:Session=Depends(db_dep)):
@@ -314,10 +338,34 @@ def review(submission_id:int,body:ReviewBody,user=Depends(require("tl")),db:Sess
     if not s: raise HTTPException(404,"Submission not found")
     t=db.get(Task,s.task_id)
     if user.role=="tl" and t.team_lead_id!=user.id: raise HTTPException(403,"Forbidden")
-    if not 0<=body.score<=100: raise HTTPException(400,"Score must be 0–100")
-    s.tl_score=body.score;s.tl_remarks=body.remarks;s.status="Approved";t.status="Completed"
+    known_ratings=set(OFFICIAL_RUBRIC_WEIGHTS)
+    if set(body.ratings)-known_ratings or any(rating < 1 or rating > 5 for rating in body.ratings.values()):
+        raise HTTPException(422,"Rubric ratings must use known criteria and be between 1 and 5")
+    if body.decision=="approve" and body.ratings and set(body.ratings)!=known_ratings:
+        raise HTTPException(422,"Rate every official rubric criterion before approving")
+    criteria=json.loads(t.criteria or "[]")
+    if set(body.acceptance_checks)-set(criteria):
+        raise HTTPException(422,"Acceptance checks must match this task's criteria")
+    if set(body.criterion_notes)-known_ratings:
+        raise HTTPException(422,"Criterion notes must match the official rubric")
+    if body.decision=="approve" and body.ratings:
+        score=round(sum(body.ratings[key]*weight/5 for key,weight in OFFICIAL_RUBRIC_WEIGHTS.items()))
+    else:
+        score=body.score
+    if body.decision=="approve" and score is None:
+        raise HTTPException(422,"A score is required to approve this submission")
+    if score is not None and not 0<=score<=100:
+        raise HTTPException(400,"Score must be 0–100")
+    official_review={"decision":body.decision,"ratings":body.ratings,"weights":OFFICIAL_RUBRIC_WEIGHTS,"criterion_notes":body.criterion_notes,"acceptance_checks":body.acceptance_checks}
+    s.tl_score=score if body.decision=="approve" else None
+    s.tl_remarks=body.remarks.strip()
+    s.tl_review=json.dumps(official_review)
+    if body.decision=="approve":
+        s.status="Approved";t.status="Completed"
+    else:
+        s.status="Needs Revision";t.status="Needs Revision"
     db.commit()
-    return {"message":"Review saved","tl_score":s.tl_score,"status":s.status}
+    return {"message":"Review saved","tl_score":s.tl_score,"status":s.status,"decision":body.decision}
 
 @app.get("/api/dashboard")
 def dashboard(user=Depends(current_user),db:Session=Depends(db_dep)):
@@ -394,7 +442,7 @@ def intern_case_sheet(intern_id:int,user=Depends(require("tl")),db:Session=Depen
     start=intern.internship_start or min([item.created_at for item in [*tasks,*submissions,*reports] if item.created_at],default=datetime.utcnow())
     elapsed=max(0,(datetime.utcnow()-start).days)
     task_rows=[{"id":task.id,"title":task.title,"status":task.status,"deadline":task.deadline,"created_at":task.created_at.isoformat() if task.created_at else None,"attempts":sum(sub.task_id==task.id for sub in submissions)} for task in tasks]
-    submission_rows=[{"id":sub.id,"task_id":sub.task_id,"task_title":task_by_id[sub.task_id].title,"attempt":sub.attempt,"completion_pct":sub.completion_pct,"ai_score":sub.ai_score,"team_lead_score":sub.tl_score,"feedback":sub.tl_remarks,"status":sub.status,"created_at":sub.created_at.isoformat() if sub.created_at else None} for sub in submissions]
+    submission_rows=[{"id":sub.id,"task_id":sub.task_id,"task_title":task_by_id[sub.task_id].title,"attempt":sub.attempt,"completion_pct":sub.completion_pct,"ai_score":sub.ai_score,"team_lead_score":sub.tl_score,"feedback":sub.tl_remarks,"official_review":json.loads(getattr(sub,"tl_review",None) or "{}"),"status":sub.status,"created_at":sub.created_at.isoformat() if sub.created_at else None} for sub in submissions]
     report_rows=[{"id":report.id,"week":report.week,"accomplished":report.accomplished,"learned":report.learned,"blockers":report.blockers,"next_goals":report.next_goals,"created_at":report.created_at.isoformat() if report.created_at else None} for report in reports]
     return {"generated_at":datetime.utcnow().isoformat(),"program_duration_days":90,"intern":{"id":intern.id,"name":intern.name,"email":intern.email,"department":intern.department,"team_lead":user.name,"internship_start":start.isoformat(),"days_elapsed":elapsed,"days_remaining":max(0,90-elapsed)},"summary":{"tasks_total":len(tasks),"tasks_completed":sum(task.status=="Completed" for task in tasks),"task_completion_pct":round(sum(task.status=="Completed" for task in tasks)*100/len(tasks)) if tasks else 0,"submissions":len(submissions),"average_submitted_completion_pct":round(sum(sub.completion_pct for sub in submissions)/len(submissions)) if submissions else None,"weekly_reports":len(reports),"weekly_report_streak":weekly_report_streak(reports),"official_team_lead_average":round(sum(reviewed_scores)/len(reviewed_scores),1) if reviewed_scores else None,"ai_scores_are_advisory":True},"badges":progress_snapshot(intern,db)["badges"],"tasks":task_rows,"submissions":submission_rows,"weekly_reports":report_rows,"decision_support":{"status":"Human review required","note":"This case sheet summarizes recorded evidence to support the Team Lead’s three-month assessment. It does not make an automatic hiring decision."}}
 

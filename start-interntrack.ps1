@@ -12,7 +12,7 @@ function Test-ApiContract([int]$Port) {
         $openApi = Invoke-RestMethod "http://127.0.0.1:$Port/openapi.json" -TimeoutSec 2
         $routes = $openApi.paths.PSObject.Properties.Name
         $requiredRoutes = @('/api/users', '/api/tasks', '/api/submissions', '/api/weekly-reports', '/api/progress', '/api/interns/{intern_id}/case-sheet')
-        return $health.status -eq 'ok' -and $openApi.info.version -eq '1.1.0' -and @($requiredRoutes | Where-Object { $_ -notin $routes }).Count -eq 0
+        return $health.status -eq 'ok' -and $openApi.info.version -eq '1.2.0' -and @($requiredRoutes | Where-Object { $_ -notin $routes }).Count -eq 0
     } catch {
         return $false
     }

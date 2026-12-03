@@ -41,7 +41,7 @@ Only Intern and Team Lead accounts can sign in. Admin access is disabled. Existi
 The app seeds sample users and tasks on first backend start. SQLite data is persisted in `backend/interntrack.db`.
 
 ## Enable actual AI evaluation
-Copy `backend/.env.example` to `backend/.env`, set `ANTHROPIC_API_KEY` and optionally `AI_MODEL`, then restart backend. Claude responses are validated against a strict schema. Without a working key, submissions are saved without an AI score; there is no keyword-based score fallback. Submitted code is not executed.
+Set `ANTHROPIC_API_KEY=your_key` in `backend/.env` (never in React, a `VITE_` variable, or a committed file), then restart the backend from `backend/` or use `start-interntrack.ps1`. Keep `AI_MODEL=claude-sonnet-5` unless your Anthropic account uses another supported model. Claude responses are validated against a strict schema. Submissions made before a key is configured remain saved without an AI score; after configuration, the intern can resubmit to request evaluation. The evaluation panel explains the server-side setup needed when the key is absent or rejected. Submitted code is not executed.
 
 ## Progress tracking and case sheets
 - Interns submit weekly progress reports with accomplishments, learning, blockers and next goals. Those reports appear in the existing **Learning activities** section and in their Team Lead’s intern view.
