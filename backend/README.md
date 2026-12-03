@@ -11,8 +11,9 @@
 API docs: http://localhost:8000/docs
 
 Demo accounts (change passwords before any real use):
-- Admin: admin@company.com / Demo@123
 - Team Lead: lead@company.com / Demo@123
 - Intern: intern@company.com / Demo@123
 
-Without an Anthropic key, the app uses a clearly labelled keyword-based local demo evaluator. It is not an AI model and does not execute code. Do not use demo scores for employment decisions.
+Only Intern and Team Lead accounts can sign in. Admin login is disabled; existing Admin records in an initialized database are preserved.
+
+Claude evaluation validates structured JSON against the task criteria. Without a working Anthropic key, submissions are saved without an AI score. Source code is not executed; automated execution results are therefore reported as not run. Do not treat AI feedback as a substitute for a Team Lead review.
