@@ -728,6 +728,7 @@ export default function App() {
                       <input id="completion" type="range" min="0" max="100" value={completion} onChange={(event) => setCompletion(Number(event.target.value))} />
                       <div className="range-labels"><span>STARTED</span><span>READY TO REVIEW</span></div>
                     </div>
+                    <div className="prototype-note submission-ai-notice"><Zap size={15} /><span>Only task details and submitted work go to Google Gemini for advisory feedback. Weekly reports and Team Lead reviews stay in InternTrack. Google may use free-tier prompts and responses to improve its products. Your Team Lead gives the official score; do not include passwords or API keys.</span></div>
                     <button className="primary action-button" disabled={busy}>
                       <Upload size={16} /> {busy ? 'Submitting…' : 'Submit for evaluation'}
                     </button>
@@ -770,14 +771,14 @@ export default function App() {
                       {selectedInternReports.length ? <div className="intern-note-list">{selectedInternReports.map((item) => <article key={item.id}><div><b>{item.week}</b><span>{formatDate(item.created_at.slice(0, 10))}</span></div><p><strong>Accomplished</strong>{item.accomplished}</p><p><strong>Learned</strong>{item.learned}</p>{item.blockers && <p><strong>Blockers</strong>{item.blockers}</p>}</article>)}</div> : <div className="review-no-submission">No weekly notes have been submitted for this intern yet.</div>}
                       <SubmissionTimeline history={submissionHistory} />
                     </section>
-                    {result?.provider === 'unavailable' && <div className="ai-config-guidance" role="status"><Zap size={16} /><div><b>Claude evaluation unavailable</b><span>{result.feedback?.evaluation_error || 'The Anthropic API key is not configured on the server.'}</span><small>Add <code>ANTHROPIC_API_KEY</code> to <code>backend/.env</code>, restart the backend, then ask the intern to resubmit. The key stays on the server.</small></div></div>}
+                    {result?.provider === 'unavailable' && <div className="ai-config-guidance" role="status"><Zap size={16} /><div><b>Gemini evaluation unavailable</b><span>{result.feedback?.evaluation_error || 'The Gemini API key is not configured on the server.'}</span><small>Add <code>GEMINI_API_KEY</code> to <code>backend/.env</code>, restart the backend, then ask the intern to resubmit. The key stays on the server.</small></div></div>}
                     {result && <details className="ai-evidence-details"><summary><span><Sparkles size={15} /> AI evaluation evidence</span><b>{result.accuracy_score == null ? 'Unscored' : `${Math.round(result.accuracy_score)} / 100`}</b></summary><Evaluation result={result} /></details>}
                     {!result && <EmptyPanel title="AI evaluation will appear after submission" detail="The intern’s submission and evaluation evidence will be shown here." />}
                   </div>
                   <div className="surface-panel official-review">
                     <div className="panel-kicker"><ShieldCheck size={15} /> OFFICIAL TEAM LEAD SCORE</div>
                     <h2>Score</h2>
-                    <p className="panel-intro">Rate each criterion from 1–5 against the internship rubric. Your official score is separate from Claude’s advisory score.</p>
+                    <p className="panel-intro">Rate each criterion from 1–5 against the internship rubric. Your official score is separate from Gemini’s advisory score.</p>
                     {result ? (
                       <form className="rubric-form" onSubmit={(event) => { event.preventDefault(); void saveOfficialReview('approve'); }}>
                         {REVIEW_RUBRIC.map((criterion) => (
@@ -1210,16 +1211,16 @@ function Evaluation({ result }: { result: EvaluationResult }) {
     <section className="surface-panel evaluation-panel">
       <div className="panel-kicker"><Sparkles size={14} /> AI EVALUATION</div>
       <div className="evaluation-heading">
-        <div><h2>Evaluation evidence</h2><p>Attempt #{result.attempt} <i>·</i> {result.provider === 'claude' ? 'Claude review' : result.provider === 'unavailable' ? 'AI review unavailable' : 'Legacy local score'}{result.model_id ? ' · ' + result.model_id : ''}</p></div>
+        <div><h2>Evaluation evidence</h2><p>Attempt #{result.attempt} <i>·</i> {result.provider === 'gemini' ? 'Gemini review' : result.provider === 'claude' ? 'Claude review' : result.provider === 'unavailable' ? 'AI review unavailable' : 'Legacy local score'}{result.model_id ? ' · ' + result.model_id : ''}</p></div>
         <div className="score-badge"><strong>{result.accuracy_score == null ? '—' : Math.round(result.accuracy_score)}</strong><span>{result.accuracy_score == null ? 'UNSCORED' : '/ 100'}</span></div>
       </div>
       {result.provider === 'unavailable' ? (
         <div className="prototype-note"><Zap size={15} /><span>{feedback.evaluation_error || 'The submission was saved without an AI score. Automated code execution was not performed.'}</span></div>
-      ) : result.provider !== 'claude' ? (
+      ) : result.provider !== 'gemini' && result.provider !== 'claude' ? (
         <div className="prototype-note"><Zap size={15} /><span>This is a legacy local text-matching score, not a semantic AI review or code execution result.</span></div>
       ) : null}
-      {result.provider === 'claude' && (
-        <div className="prototype-note"><Zap size={15} /><span>Automated code execution was not performed. Scores reflect Claude’s review of the submitted evidence only.</span></div>
+      {(result.provider === 'gemini' || result.provider === 'claude') && (
+        <div className="prototype-note"><Zap size={15} /><span>Automated code execution was not performed. Scores reflect {result.provider === 'gemini' ? 'Gemini’s' : 'Claude’s'} review of the submitted evidence only.</span></div>
       )}
       <div className="evaluation-stats">
         <div><span>AI score</span><b>{result.accuracy_score == null ? 'Not scored' : Math.round(result.accuracy_score) + '%'}</b></div>

@@ -12,7 +12,7 @@ function Test-ApiContract([int]$Port) {
         $openApi = Invoke-RestMethod "http://127.0.0.1:$Port/openapi.json" -TimeoutSec 2
         $routes = $openApi.paths.PSObject.Properties.Name
         $requiredRoutes = @('/api/users', '/api/tasks', '/api/submissions', '/api/weekly-reports', '/api/progress', '/api/interns/{intern_id}/case-sheet')
-        return $health.status -eq 'ok' -and $openApi.info.version -eq '1.2.0' -and @($requiredRoutes | Where-Object { $_ -notin $routes }).Count -eq 0
+        return $health.status -eq 'ok' -and $openApi.info.version -eq '1.3.0' -and @($requiredRoutes | Where-Object { $_ -notin $routes }).Count -eq 0
     } catch {
         return $false
     }
@@ -36,7 +36,7 @@ try {
         $envText = $envText -replace '(?m)^SECRET_KEY=.*$', "SECRET_KEY=$secret"
         Set-Content (Join-Path $backend '.env') $envText -NoNewline
     }
-    if (-not (Test-Path (Join-Path $backend '.venv\Lib\site-packages\fastapi'))) {
+    if (-not (Test-Path (Join-Path $backend '.venv\Lib\site-packages\fastapi')) -or -not (Test-Path (Join-Path $backend '.venv\Lib\site-packages\google\genai'))) {
         Write-Host 'Installing backend packages...'
         & $python -m pip install -r (Join-Path $backend 'requirements.txt')
         if ($LASTEXITCODE -ne 0) { throw 'Backend package installation failed. Check the terminal output and retry.' }

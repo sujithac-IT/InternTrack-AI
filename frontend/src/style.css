@@ -418,6 +418,7 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
 .score-badge span { margin-top: 3px; color: #8a9db9; font-size: 7px; }
 .prototype-note { display: flex; align-items: start; gap: 7px; padding: 8px; border: 1px solid #f0e3c7; border-radius: 7px; color: #94713b; background: #fffbf2; font-size: 8px; line-height: 1.55; }
 .prototype-note svg { flex: 0 0 15px; margin-top: 1px; color: #c0944d; }
+.submission-ai-notice { font-size: 10px; line-height: 1.6; }
 .evaluation-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 12px; }
 .evaluation-stats div { min-width: 0; padding: 8px 7px; border: 1px solid #edf0f5; border-radius: 6px; background: #fafbfd; }
 .evaluation-stats span, .evaluation-stats b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
