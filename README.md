@@ -54,3 +54,8 @@ Set `GEMINI_API_KEY=your_key` in `backend/.env` (never in React, a `VITE_` varia
 - The visual refresh uses layered CSS perspective and cursor parallax. A rigged NOVA GLB model, animation state machine and scroll-driven 3D scene are not included yet.
 - Do not use prototype/demo scores for employment decisions. Add secure company SSO, invitation/reset flows, HTTPS, secret management, isolated code execution and a production database before company deployment.
 
+## Public demo deployment
+The root `render.yaml` defines the React/Vite static site and FastAPI API as one Render Blueprint. To deploy it, open Render's Blueprint creation flow, connect this repository, and apply the Blueprint. Keep `GEMINI_API_KEY` blank if you only want to try login, task assignment, submissions and Team Lead reviews; AI evaluation will report that it is unavailable until you add your own key to the backend service's environment. Never put the key in a `VITE_` variable or commit it.
+
+The demo uses the existing SQLite backend and the seeded accounts above. On Render's free web tier the API sleeps after 15 minutes idle and wakes on the next request; its local filesystem, including SQLite changes, is lost on restarts, redeploys and sleep. That makes it suitable for a short demo, not durable internship records. Keep the local `interntrack.db` private and do not upload it to the public repository.
+
